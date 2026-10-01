@@ -4,14 +4,24 @@
 let currentLimit = 25;
 const PAGE_SIZE = 25;
 
-function verifiedBadge(verified) {
-  return verified
+function verifiedBadge(log) {
+  // The backend distinguishes a visit that is still open from one that failed
+  // verification; showing both as "Pending" would misreport the open ones.
+  if (log.inProgress) {
+    return '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600">In progress</span>';
+  }
+  return log.verified
     ? '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-teal-50 text-verified">Verified</span>'
     : '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-pending">Pending</span>';
 }
 
 function formatTime(iso) {
+  if (!iso) return '—';
   return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function formatDuration(mins) {
+  return mins === null || mins === undefined ? '—' : `${mins} min`;
 }
 
 async function loadReps() {
@@ -62,12 +72,12 @@ async function loadLogs({ append = false } = {}) {
       <tr class="hover:bg-slate-50">
         <td class="px-6 py-3 font-medium text-ink">${log.repName}</td>
         <td class="px-6 py-3 text-slate-600">${log.clientName}</td>
-        <td class="px-6 py-3 text-slate-500">${log.address}</td>
+        <td class="px-6 py-3 text-slate-500">${log.address || '—'}</td>
         <td class="px-6 py-3 text-slate-500">${log.activityType || '—'}</td>
         <td class="px-6 py-3 font-mono text-slate-500">${formatTime(log.checkInTime)}</td>
-        <td class="px-6 py-3 font-mono text-slate-500">${log.durationMinutes} min</td>
+        <td class="px-6 py-3 font-mono text-slate-500">${formatDuration(log.durationMinutes)}</td>
         <td class="px-6 py-3 font-mono text-slate-400">${log.lat?.toFixed(4)}, ${log.lng?.toFixed(4)}</td>
-        <td class="px-6 py-3">${verifiedBadge(log.verified)}</td>
+        <td class="px-6 py-3">${verifiedBadge(log)}</td>
       </tr>
     `).join('');
   } catch (err) {
