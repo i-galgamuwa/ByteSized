@@ -43,8 +43,11 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Override
     public void configureMessageBroker(MessageBrokerRegistry registry) {
-        registry.enableSimpleBroker("/topic");
+        // /topic is the managers' broadcast feed; /queue carries per-user messages, which the
+        // broker addresses by principal name once prefixed with /user.
+        registry.enableSimpleBroker("/topic", "/queue");
         registry.setApplicationDestinationPrefixes("/app");
+        registry.setUserDestinationPrefix("/user");
     }
 
     @Override
@@ -59,7 +62,15 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 if (StompCommand.CONNECT.equals(accessor.getCommand())) {
                     accessor.setUser(authenticate(accessor.getFirstNativeHeader("Authorization")));
                 } else if (StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
-                    if (!(accessor.getUser() instanceof Authentication auth) || !isManager(auth)) {
+                    if (!(accessor.getUser() instanceof Authentication auth)) {
+                        throw new IllegalArgumentException("Not authenticated");
+                    }
+                    String destination = accessor.getDestination();
+                    // Per-user queues are safe for anyone: Spring rewrites /user/** to the
+                    // subscriber's own principal, so a rep can only ever receive their own.
+                    // The broadcast topics expose the whole team, so those stay manager-only.
+                    boolean personal = destination != null && destination.startsWith("/user/");
+                    if (!personal && !isManager(auth)) {
                         throw new IllegalArgumentException("Only managers can subscribe to live tracking");
                     }
                 }

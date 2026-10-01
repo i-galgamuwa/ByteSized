@@ -6,6 +6,7 @@ import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.bytesized.tracker.assignment.AssignmentService;
 import com.bytesized.tracker.client.Client;
 import com.bytesized.tracker.client.ClientService;
 import com.bytesized.tracker.common.ApiException;
@@ -28,10 +29,11 @@ public class VisitService {
     private final LiveTrackingService live;
     private final SimpMessagingTemplate messaging;
     private final TrackingProperties props;
+    private final AssignmentService assignments;
 
     public VisitService(VisitRepository visits, ShiftRepository shifts, ClientService clients,
             LocationService locations, LiveTrackingService live, SimpMessagingTemplate messaging,
-            TrackingProperties props) {
+            TrackingProperties props, AssignmentService assignments) {
         this.visits = visits;
         this.shifts = shifts;
         this.clients = clients;
@@ -39,6 +41,7 @@ public class VisitService {
         this.live = live;
         this.messaging = messaging;
         this.props = props;
+        this.assignments = assignments;
     }
 
     public record StartVisitRequest(Long clientId, Double lat, Double lng, Double accuracyM) {
@@ -62,6 +65,8 @@ public class VisitService {
         Visit visit = visits.save(new Visit(shift.getRep(), client, shift, Instant.now(), req.lat(), req.lng(),
                 req.accuracyM(), distance));
         locations.recordSingle(shift, req.lat(), req.lng(), req.accuracyM());
+        // Closes the matching scheduled visit, if this rep was planned to be here today.
+        assignments.linkVisit(visit);
         return publish(visit);
     }
 
