@@ -1,9 +1,11 @@
 const express = require('express');
-const bcrypt = require('bcryptjs');
 const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const { requireAuth } = require('../middleware/auth');
+const backend = require('../services/backendClient');
 
+// Kept in front of the backend's own login. The backend does not rate limit /auth/login,
+// so this is the only brake on credential stuffing against the dashboard.
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
@@ -11,6 +13,10 @@ const loginLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many login attempts. Please try again in a few minutes.' }
 });
+
+// Only these roles may see other people's positions, and the backend enforces the
+// same rule on every call — this check just fails early with a clearer message.
+const DASHBOARD_ROLES = new Set(['MANAGER', 'ADMIN']);
 
 router.get('/', (req, res) => {
   res.redirect(req.session.user ? '/dashboard' : '/login');
@@ -23,25 +29,37 @@ router.get('/login', (req, res) => {
 
 router.post('/login', loginLimiter, async (req, res) => {
   const { username, password } = req.body;
-  const adminUser = process.env.ADMIN_USERNAME || 'admin';
-  const adminHash = process.env.ADMIN_PASSWORD_HASH;
 
   try {
-    let validPassword = false;
-    if (adminHash) {
-      validPassword = await bcrypt.compare(password || '', adminHash);
-    } else {
-      // Dev-only fallback — set ADMIN_PASSWORD_HASH in .env for anything real
-      validPassword = password === (process.env.ADMIN_PASSWORD || 'admin123');
+    const auth = await backend.login(username, password);
+
+    if (!DASHBOARD_ROLES.has(auth.user.role)) {
+      return res.status(403).render('login', {
+        error: 'This account is not a manager account. Ask an administrator for access.'
+      });
     }
 
-    if (username === adminUser && validPassword) {
-      req.session.user = { username };
-      return res.redirect('/dashboard');
-    }
-    return res.status(401).render('login', { error: 'Invalid username or password.' });
+    // The JWT lives in the server-side session only; it is never sent to the browser.
+    req.session.user = {
+      id: auth.user.id,
+      username: auth.user.username,
+      fullName: auth.user.fullName,
+      role: auth.user.role
+    };
+    req.session.jwt = auth.token;
+    req.session.jwtExpiresAt = Date.now() + auth.expiresInSeconds * 1000;
+
+    return res.redirect('/dashboard');
   } catch (err) {
-    console.error(err);
+    if (err.status === 401) {
+      return res.status(401).render('login', { error: 'Invalid username or password.' });
+    }
+    if (err.status === 503 || err.status === 504) {
+      return res.status(503).render('login', {
+        error: 'The tracking backend is unavailable. Please try again shortly.'
+      });
+    }
+    console.error('Login failed:', err.message);
     return res.status(500).render('login', { error: 'Something went wrong. Please try again.' });
   }
 });
@@ -60,6 +78,18 @@ router.get('/activity-logs', requireAuth, (req, res) => {
 
 router.get('/team-metrics', requireAuth, (req, res) => {
   res.render('team-metrics', { active: 'team-metrics' });
+});
+
+router.get('/reports', requireAuth, (req, res) => {
+  res.render('reports', { active: 'reports' });
+});
+
+router.get('/schedule', requireAuth, (req, res) => {
+  res.render('schedule', { active: 'schedule' });
+});
+
+router.get('/customers', requireAuth, (req, res) => {
+  res.render('customers', { active: 'customers' });
 });
 
 module.exports = router;
