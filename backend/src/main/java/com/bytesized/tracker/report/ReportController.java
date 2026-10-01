@@ -1,15 +1,11 @@
 package com.bytesized.tracker.report;
 
 import java.time.Duration;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.OptionalDouble;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -17,22 +13,25 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.bytesized.tracker.common.GeoUtils;
-import com.bytesized.tracker.location.LocationPing;
-import com.bytesized.tracker.location.LocationPingRepository;
-import com.bytesized.tracker.shift.Shift;
-import com.bytesized.tracker.shift.ShiftRepository;
-import com.bytesized.tracker.user.Role;
-import com.bytesized.tracker.user.User;
-import com.bytesized.tracker.user.UserRepository;
+import com.bytesized.tracker.report.ReportService.CoverageReport;
+import com.bytesized.tracker.report.ReportService.PeriodReport;
+import com.bytesized.tracker.report.ReportService.RepDetail;
+import com.bytesized.tracker.report.ReportService.RepSummary;
 import com.bytesized.tracker.visit.Visit;
 import com.bytesized.tracker.visit.VisitRepository;
-import com.bytesized.tracker.visit.VisitStatus;
 
+/**
+ * Manager reporting.
+ *
+ * <p>Every endpoint accepts a window in one of two ways: a named {@code period} (DAY, WEEK, MONTH)
+ * with an {@code offset} counting backwards from the current one, or an explicit {@code from}/{@code to}
+ * pair. A named period wins when both are supplied. Dates are inclusive and in the company timezone.
+ */
 @RestController
 @RequestMapping("/api/v1/reports")
 @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
@@ -40,32 +39,14 @@ public class ReportController {
 
     private static final DateTimeFormatter CSV_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
-    private final UserRepository users;
+    private final ReportService reports;
     private final VisitRepository visits;
-    private final LocationPingRepository pings;
-    private final ShiftRepository shifts;
     private final ZoneId zone;
 
-    public ReportController(UserRepository users, VisitRepository visits, LocationPingRepository pings,
-            ShiftRepository shifts, @Value("${app.timezone}") String timezone) {
-        this.users = users;
+    public ReportController(ReportService reports, VisitRepository visits) {
+        this.reports = reports;
         this.visits = visits;
-        this.pings = pings;
-        this.shifts = shifts;
-        this.zone = ZoneId.of(timezone);
-    }
-
-    public record RepSummary(
-            Long repId,
-            String repName,
-            int visits,
-            int verified,
-            int unverified,
-            int inProgress,
-            Double verifiedPercent,
-            Double avgVisitMin,
-            double distanceKm,
-            double shiftHours) {
+        this.zone = reports.zone();
     }
 
     public record Summary(LocalDate from, LocalDate to, List<RepSummary> reps) {
@@ -73,112 +54,92 @@ public class ReportController {
 
     /** Per-rep metrics for the date range (inclusive, company timezone). Defaults to today. */
     @GetMapping("/summary")
-    @Transactional(readOnly = true)
     public Summary summary(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        LocalDate f = from != null ? from : LocalDate.now(zone);
-        LocalDate t = to != null ? to : f;
-        Instant start = f.atStartOfDay(zone).toInstant();
-        Instant end = t.plusDays(1).atStartOfDay(zone).toInstant();
+        ReportRange range = ReportRange.resolve(null, 0, from, to, zone);
+        return new Summary(range.from(), range.to(), reports.repSummaries(range));
+    }
 
-        List<RepSummary> rows = new ArrayList<>();
-        for (User rep : users.findByRoleOrderByFullName(Role.REP)) {
-            List<Visit> repVisits = visits.search(rep.getId(), null, start, end);
-            int verified = count(repVisits, VisitStatus.VERIFIED);
-            int unverified = count(repVisits, VisitStatus.UNVERIFIED);
-            int completed = verified + unverified;
-            OptionalDouble avg = repVisits.stream()
-                    .filter(v -> v.getEndedAt() != null)
-                    .mapToLong(v -> Duration.between(v.getStartedAt(), v.getEndedAt()).toMinutes())
-                    .average();
-            rows.add(new RepSummary(
-                    rep.getId(),
-                    rep.getFullName(),
-                    repVisits.size(),
-                    verified,
-                    unverified,
-                    count(repVisits, VisitStatus.IN_PROGRESS),
-                    completed == 0 ? null : round1(100.0 * verified / completed),
-                    avg.isPresent() ? round1(avg.getAsDouble()) : null,
-                    round1(distanceKm(pings.findByRepIdAndRecordedAtBetweenOrderByRecordedAtAsc(rep.getId(), start, end))),
-                    round1(shiftHours(shifts.findOverlapping(rep.getId(), start, end), start, end))));
-        }
-        return new Summary(f, t, rows);
+    /**
+     * A whole reporting period in one call: team totals, a row per rep, and a daily visit series.
+     * {@code GET /reports/period?period=WEEK&offset=1} is "last week".
+     */
+    @GetMapping("/period")
+    public PeriodReport period(
+            @RequestParam(defaultValue = "WEEK") ReportPeriod period,
+            @RequestParam(defaultValue = "0") int offset) {
+        return reports.periodReport(period, ReportRange.resolve(period, offset, null, null, zone));
+    }
+
+    /** One rep in depth: totals, a row per day, and the clients they actually reached. */
+    @GetMapping("/reps/{repId}")
+    public RepDetail rep(
+            @PathVariable Long repId,
+            @RequestParam(required = false) ReportPeriod period,
+            @RequestParam(defaultValue = "0") int offset,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return reports.repDetail(repId, ReportRange.resolve(period, offset, from, to, zone));
+    }
+
+    /** Account coverage: who was visited, who was missed, and how long since each was last seen. */
+    @GetMapping("/clients")
+    public CoverageReport clients(
+            @RequestParam(required = false) ReportPeriod period,
+            @RequestParam(defaultValue = "0") int offset,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return reports.clientCoverage(ReportRange.resolve(period, offset, from, to, zone));
+    }
+
+    /** Per-rep summary as CSV, for the same windows the JSON reports accept. */
+    @GetMapping(value = "/summary.csv", produces = "text/csv")
+    public ResponseEntity<String> summaryCsv(
+            @RequestParam(required = false) ReportPeriod period,
+            @RequestParam(defaultValue = "0") int offset,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        ReportRange range = ReportRange.resolve(period, offset, from, to, zone);
+        return csv(reports.summaryCsv(range), "team-summary-" + range.from() + "-to-" + range.to() + ".csv");
     }
 
     /** Visit log as CSV for Excel. */
     @GetMapping(value = "/visits.csv", produces = "text/csv")
     @Transactional(readOnly = true)
     public ResponseEntity<String> visitsCsv(
+            @RequestParam(required = false) ReportPeriod period,
+            @RequestParam(defaultValue = "0") int offset,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        LocalDate f = from != null ? from : LocalDate.now(zone);
-        LocalDate t = to != null ? to : f;
-        List<Visit> list = visits.search(null, null, f.atStartOfDay(zone).toInstant(),
-                t.plusDays(1).atStartOfDay(zone).toInstant());
+        ReportRange range = ReportRange.resolve(period, offset, from, to, zone);
+        List<Visit> list = visits.search(null, null, range.startInstant(zone), range.endInstant(zone));
 
         StringBuilder csv = new StringBuilder(
                 "Visit ID,Rep,Client,Started,Ended,Duration (min),Start distance (m),End distance (m),Status,Notes\n");
         for (Visit v : list) {
             csv.append(v.getId()).append(',')
-                    .append(escape(v.getRep().getFullName())).append(',')
-                    .append(escape(v.getClient().getName())).append(',')
+                    .append(ReportService.escape(v.getRep().getFullName())).append(',')
+                    .append(ReportService.escape(v.getClient().getName())).append(',')
                     .append(format(v.getStartedAt())).append(',')
                     .append(format(v.getEndedAt())).append(',')
                     .append(v.getEndedAt() == null ? "" : Duration.between(v.getStartedAt(), v.getEndedAt()).toMinutes()).append(',')
                     .append(Math.round(v.getStartDistanceM())).append(',')
                     .append(v.getEndDistanceM() == null ? "" : Math.round(v.getEndDistanceM())).append(',')
                     .append(v.getStatus()).append(',')
-                    .append(escape(v.getNotes())).append('\n');
+                    .append(ReportService.escape(v.getNotes())).append('\n');
         }
+        return csv(csv.toString(), "visits-" + range.from() + "-to-" + range.to() + ".csv");
+    }
+
+    private static ResponseEntity<String> csv(String body, String filename) {
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"visits-" + f + "-to-" + t + ".csv\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
                 .contentType(MediaType.parseMediaType("text/csv"))
-                .body(csv.toString());
+                .body(body);
     }
 
-    private static int count(List<Visit> list, VisitStatus status) {
-        return (int) list.stream().filter(v -> v.getStatus() == status).count();
-    }
-
-    private static double distanceKm(List<LocationPing> list) {
-        double metres = 0;
-        for (int i = 1; i < list.size(); i++) {
-            LocationPing a = list.get(i - 1);
-            LocationPing b = list.get(i);
-            metres += GeoUtils.distanceMeters(a.getLatitude(), a.getLongitude(), b.getLatitude(), b.getLongitude());
-        }
-        return metres / 1000;
-    }
-
-    private static double shiftHours(List<Shift> list, Instant from, Instant to) {
-        long seconds = 0;
-        for (Shift s : list) {
-            Instant a = s.getStartedAt().isBefore(from) ? from : s.getStartedAt();
-            Instant end = s.getEndedAt() == null ? Instant.now() : s.getEndedAt();
-            Instant b = end.isAfter(to) ? to : end;
-            if (b.isAfter(a)) {
-                seconds += Duration.between(a, b).toSeconds();
-            }
-        }
-        return seconds / 3600.0;
-    }
-
-    private static double round1(double v) {
-        return Math.round(v * 10) / 10.0;
-    }
-
-    private String format(Instant instant) {
+    private String format(java.time.Instant instant) {
         return instant == null ? "" : CSV_TIME.format(instant.atZone(zone));
-    }
-
-    private static String escape(String s) {
-        if (s == null) {
-            return "";
-        }
-        // Quote, and neutralise leading formula characters so Excel does not execute them.
-        String safe = s.matches("^[=+\\-@].*") ? "'" + s : s;
-        return "\"" + safe.replace("\"", "\"\"") + "\"";
     }
 }

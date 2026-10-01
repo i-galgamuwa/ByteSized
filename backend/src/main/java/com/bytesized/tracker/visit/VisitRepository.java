@@ -21,4 +21,11 @@ public interface VisitRepository extends JpaRepository<Visit, Long> {
             order by v.startedAt desc
             """)
     List<Visit> search(Long repId, VisitStatus status, Instant from, Instant to);
+
+    /** Latest visit per client across all time, so coverage reports can age never-visited accounts. */
+    @Query("""
+            select new com.bytesized.tracker.visit.ClientLastVisit(v.client.id, max(v.startedAt))
+            from Visit v group by v.client.id
+            """)
+    List<ClientLastVisit> lastVisitPerClient();
 }
