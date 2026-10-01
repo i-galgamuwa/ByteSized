@@ -72,7 +72,46 @@ All thresholds are in `src/main/resources/application.properties` (`app.tracking
 | `GET /tracking/live` | MANAGER | Snapshot of agents on shift |
 | `GET /tracking/reps/{id}/route?date=` | MANAGER | Day's GPS path, distance, visits |
 | `GET /reports/summary?from=&to=` | MANAGER | Per-agent visits, verified %, avg duration, km, shift hours |
-| `GET /reports/visits.csv?from=&to=` | MANAGER | Visit log CSV |
+| `GET /reports/period?period=&offset=` | MANAGER | A whole week/month: team totals, per-agent rows, daily series |
+| `GET /reports/reps/{id}?period=&offset=` | MANAGER | One agent in depth: totals, a row per day, clients reached |
+| `GET /reports/clients?period=&offset=` | MANAGER | Account coverage: who was visited, who was missed, days since last visit |
+| `GET /reports/summary.csv?period=&offset=` | MANAGER | Per-agent summary CSV |
+| `GET /reports/visits.csv?period=&offset=` | MANAGER | Visit log CSV |
+
+### Reporting windows
+
+Every `/reports` endpoint takes its window in one of two ways, and a named period wins if both
+are given:
+
+- `period=DAY|WEEK|MONTH` with `offset` counting backwards — `0` is the current period, `1` the
+  previous one. So `?period=WEEK&offset=1` is last week and `?period=MONTH&offset=0` is this month.
+- `from=YYYY-MM-DD&to=YYYY-MM-DD`, inclusive, defaulting to today.
+
+Weeks are ISO weeks (Monday to Sunday); months are calendar months; all day boundaries use
+`app.timezone`. Ranges are capped at 366 days, and `from` after `to` is rejected with 400.
+
+`/reports/clients` lists active clients that were **never** visited as well as those missed in the
+window, sorted least-covered first — that ordering is the point of the report.
+| `GET /admin/overview?days=&recentLimit=` | MANAGER | Live positions, recent visits and team metrics in one payload |
+| `GET /admin/stream` | MANAGER | SSE feed of `position` and `visit` events |
+
+### Web dashboard endpoints (`/admin`)
+
+The web dashboard reads from `/admin/overview` for its first paint and then holds
+`/admin/stream` open for updates, so a refresh costs one request instead of four.
+
+`/admin/stream` is Server-Sent Events rather than STOMP, because the dashboard server
+consumes it from Node where an event stream needs no client library. It emits the same
+two payloads the STOMP topics carry:
+
+```
+event: position   data: LivePosition   (shift start/end, accepted ping batch, visit start/end)
+event: visit      data: VisitDto       (visit start and end)
+```
+
+Both transports stay in sync automatically: `SseBridgeConfig` intercepts the STOMP broker
+channel, so anything published to `/topic/locations` or `/topic/visits` is mirrored to SSE
+without `LiveTrackingService` or `VisitService` knowing a second transport exists.
 
 **WebSocket (STOMP):** connect to `ws://host:8080/ws` with STOMP header `Authorization: Bearer <token>`
 (manager/admin only), subscribe to `/topic/locations` and `/topic/visits`.
