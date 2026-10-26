@@ -99,7 +99,7 @@ class _MainShellState extends State<MainShell> {
 
   void _onNameChanged(String name) {
     setState(() {
-      _user = AuthUser(driverId: _user.driverId, name: name);
+      _user = AuthUser(driverId: _user.driverId, name: name, username: _user.username, role: _user.role);
     });
     _authService.saveSession(_user);
   }
@@ -213,3 +213,4 @@ class _AppDrawer extends StatelessWidget {
     );
   }
 }
+

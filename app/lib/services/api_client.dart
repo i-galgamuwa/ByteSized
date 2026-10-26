@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:io';
 
 class ApiException implements Exception {
@@ -14,17 +15,53 @@ class ApiException implements Exception {
 
 class ApiClient {
   static const _storage = FlutterSecureStorage();
+  static const _prefKeyBaseUrl = 'custom_api_base_url';
+  static String? _cachedBaseUrl;
 
-  // Use http for emulator, but --dart-define=ALLOW_INSECURE_HTTP=true can be passed.
-  // The default in production is https.
+  /// Default backend URL.
+  /// On Android emulator, 10.0.2.2 accesses the host machine.
+  /// On iOS simulator or desktop/web, localhost accesses the host machine.
+  static String get defaultBaseUrl {
+    const fromEnv = String.fromEnvironment('BASE_URL', defaultValue: '');
+    if (fromEnv.isNotEmpty) return fromEnv;
+    try {
+      if (Platform.isAndroid) {
+        return 'http://10.0.2.2:8080/api/v1';
+      }
+    } catch (_) {}
+    return 'http://localhost:8080/api/v1';
+  }
+
   static String get baseUrl {
-    const allowInsecure = bool.fromEnvironment('ALLOW_INSECURE_HTTP', defaultValue: false);
-    if (!allowInsecure) {
-      // In production, we require https://
-      return 'https://localhost:8080/api/v1'; // Replace with real production url if needed.
+    return _cachedBaseUrl ?? defaultBaseUrl;
+  }
+
+  static Future<void> initBaseUrl() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_prefKeyBaseUrl);
+      if (saved != null && saved.trim().isNotEmpty) {
+        _cachedBaseUrl = saved.trim();
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> setCustomBaseUrl(String? url) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (url == null || url.trim().isEmpty) {
+      await prefs.remove(_prefKeyBaseUrl);
+      _cachedBaseUrl = null;
+    } else {
+      String clean = url.trim();
+      if (!clean.endsWith('/api/v1')) {
+        clean = clean.replaceAll(RegExp(r'/+$'), '');
+        if (!clean.endsWith('/api/v1')) {
+          clean = '$clean/api/v1';
+        }
+      }
+      await prefs.setString(_prefKeyBaseUrl, clean);
+      _cachedBaseUrl = clean;
     }
-    // Fallback for emulator testing:
-    return Platform.isAndroid ? 'http://10.0.2.2:8080/api/v1' : 'http://localhost:8080/api/v1';
   }
 
   static Future<void> saveToken(String token) async {
@@ -58,10 +95,12 @@ class ApiClient {
       await clearToken();
     }
 
-    String message = 'Request failed';
+    String message = 'Request failed (${response.statusCode})';
     try {
       final body = jsonDecode(response.body);
-      message = body['message'] ?? message;
+      if (body is Map) {
+        message = body['detail'] ?? body['message'] ?? body['error'] ?? body['title'] ?? message;
+      }
     } catch (_) {}
 
     throw ApiException(response.statusCode, message);
@@ -80,6 +119,22 @@ class ApiClient {
       headers: await _getHeaders(),
       body: body != null ? jsonEncode(body) : null,
     ).timeout(const Duration(seconds: 15));
+    return _processResponse(response);
+  }
+
+  static Future<dynamic> put(String endpoint, {Map<String, dynamic>? body}) async {
+    final uri = Uri.parse('$baseUrl$endpoint');
+    final response = await http.put(
+      uri,
+      headers: await _getHeaders(),
+      body: body != null ? jsonEncode(body) : null,
+    ).timeout(const Duration(seconds: 15));
+    return _processResponse(response);
+  }
+
+  static Future<dynamic> delete(String endpoint) async {
+    final uri = Uri.parse('$baseUrl$endpoint');
+    final response = await http.delete(uri, headers: await _getHeaders()).timeout(const Duration(seconds: 15));
     return _processResponse(response);
   }
 }

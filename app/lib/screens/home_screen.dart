@@ -53,9 +53,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _loadPendingSync() async {
-    final unsynced = await DatabaseHelper.instance.getUnsyncedLocationLogs();
+    final unsyncedLogs = await DatabaseHelper.instance.getUnsyncedLocationLogs();
+    final unsyncedVisits = await DatabaseHelper.instance.getUnsyncedVisits();
     if (!mounted) return;
-    setState(() => _pendingSync = unsynced.length);
+    setState(() => _pendingSync = unsyncedLogs.length + unsyncedVisits.length);
   }
 
   Future<void> _syncNow() async {
@@ -386,3 +387,4 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 }
+

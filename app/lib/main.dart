@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'background_tracking_service.dart';
 import 'screens/login_screen.dart';
+import 'services/api_client.dart';
 import 'services/auth_service.dart';
 import 'theme/app_colors.dart';
 import 'widgets/app_background.dart';
@@ -9,6 +10,7 @@ import 'widgets/main_shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await ApiClient.initBaseUrl();
   await initializeBackgroundTrackingService();
   runApp(const GpsTrackerApp());
 }

@@ -243,7 +243,7 @@ class DatabaseHelper {
     final db = await database;
     final resolvedShiftId = shiftId ?? await getActiveShiftId();
     return db.insert(tableLocationLogs, {
-      'client_id': _uuid.v4(),
+      'client_id': clientId?.toString() ?? _uuid.v4(),
       'latitude': latitude,
       'longitude': longitude,
       'timestamp': timestamp,
@@ -308,6 +308,7 @@ class DatabaseHelper {
   Future<int> insertVisit({
     required String driverId,
     required String timestamp,
+    dynamic clientId,
     double? latitude,
     double? longitude,
     int? shiftId,
@@ -316,7 +317,7 @@ class DatabaseHelper {
     final db = await database;
     final resolvedShiftId = shiftId ?? await getActiveShiftId();
     return db.insert(tableVisits, {
-      'client_id': _uuid.v4(),
+      'client_id': clientId?.toString() ?? _uuid.v4(),
       'driver_id': driverId,
       'timestamp': timestamp,
       'latitude': latitude,
@@ -383,3 +384,4 @@ class DatabaseHelper {
     );
   }
 }
+

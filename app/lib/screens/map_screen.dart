@@ -11,14 +11,15 @@ import 'package:latlong2/latlong.dart';
 
 import '../background_tracking_service.dart';
 import '../database_helper.dart';
+import '../services/api_client.dart';
 import '../services/auth_service.dart';
+import '../services/client_service.dart';
 import '../services/location_permissions.dart';
 import '../services/map_config.dart';
 import '../services/route_metrics.dart';
+import '../services/sync_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/cream_button.dart';
-
-import '../services/api_client.dart';
 
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key, required this.user});
@@ -30,12 +31,14 @@ class MapScreen extends StatefulWidget {
 }
 
 class _MapScreenState extends State<MapScreen> {
-  static const _fallback = LatLng(6.047453, 80.201629);
+  static const _fallback = LatLng(6.9271, 79.8612); // Colombo center fallback
 
   final MapController _mapController = MapController();
+  final ClientService _clientService = ClientService();
   final List<Map<String, dynamic>> _locationLogs = [];
   final List<LatLng> _route = [];
   final List<Map<String, dynamic>> _visits = [];
+  List<ClientModel> _clients = [];
 
   StreamSubscription<Map<String, dynamic>?>? _serviceSub;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
@@ -59,6 +62,7 @@ class _MapScreenState extends State<MapScreen> {
   void initState() {
     super.initState();
     unawaited(_restoreShift());
+    unawaited(_loadClients());
     unawaited(_watchConnectivity());
     try {
       _serviceSub = FlutterBackgroundService()
@@ -68,6 +72,16 @@ class _MapScreenState extends State<MapScreen> {
       // Service is not running in widget tests / desktop.
     }
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+  }
+
+  Future<void> _loadClients() async {
+    try {
+      final clients = await _clientService.getClients();
+      if (!mounted) return;
+      setState(() {
+        _clients = clients;
+      });
+    } catch (_) {}
   }
 
   Future<void> _restoreShift() async {
@@ -98,12 +112,10 @@ class _MapScreenState extends State<MapScreen> {
           _hasFix = true;
         }
         if (acceptedLogs.isNotEmpty) {
-          _heading =
-              (acceptedLogs.last['heading'] as num?)?.toDouble() ?? 0;
+          _heading = (acceptedLogs.last['heading'] as num?)?.toDouble() ?? 0;
         }
       }
     } catch (error) {
-      // Plugins are unavailable in widget tests.
       debugPrint('Could not restore saved route: $error');
     }
 
@@ -154,166 +166,350 @@ class _MapScreenState extends State<MapScreen> {
         _setConnectionState,
         onError: (_) => _setConnectionState(const [ConnectivityResult.none]),
       );
-    } catch (_) {
-      // The route and location marker work even when the plugin is not present.
-    }
+    } catch (_) {}
   }
 
   void _setConnectionState(List<ConnectivityResult> results) {
     if (!mounted) return;
     final offline = results.isEmpty ||
-        results.every((result) => result == ConnectivityResult.none);
-    setState(() {
-      _offlineMode = offline || _offlineTiles;
-      if (!offline) _offlineTiles = false;
-    });
+        results.every((r) => r == ConnectivityResult.none);
+    setState(() => _offlineMode = offline);
   }
 
-  void _tick() {
-    final start = _shiftStart;
-    if (start == null || !mounted) return;
-    setState(() => _elapsed = DateTime.now().difference(start));
-  }
-
-  void _onServiceLocation(Map<String, dynamic>? event) {
-    if (event == null) return;
-    final lat = (event['latitude'] as num?)?.toDouble();
-    final lng = (event['longitude'] as num?)?.toDouble();
+  void _onServiceLocation(Map<String, dynamic>? data) {
+    if (data == null || !mounted) return;
+    final lat = (data['latitude'] as num?)?.toDouble();
+    final lng = (data['longitude'] as num?)?.toDouble();
     if (lat == null || lng == null) return;
-    final point = <String, dynamic>{
+
+    final candidate = <String, dynamic>{
       'latitude': lat,
       'longitude': lng,
-      'timestamp': event['timestamp'] as String? ??
-          DateTime.now().toIso8601String(),
-      'accuracy': (event['accuracy'] as num?)?.toDouble(),
-      'speed': (event['speed'] as num?)?.toDouble(),
-      'heading': (event['heading'] as num?)?.toDouble(),
+      'timestamp': data['timestamp'] ?? DateTime.now().toIso8601String(),
+      'accuracy': (data['accuracy'] as num?)?.toDouble(),
+      'speed': (data['speed'] as num?)?.toDouble(),
+      'heading': (data['heading'] as num?)?.toDouble(),
     };
-    if (_locationLogs.any((row) => row['timestamp'] == point['timestamp'])) {
+
+    final lastAccepted =
+        _locationLogs.isEmpty ? null : _locationLogs.last;
+    if (!RouteMetrics.isNextPointAcceptable(lastAccepted, candidate)) {
       return;
     }
-    _locationLogs.add(point);
-    final acceptedLogs = RouteMetrics.acceptedLocationLogs(_locationLogs);
-    if (acceptedLogs.isEmpty) return;
-    final latest = acceptedLogs.last;
-    final next = LatLng(
-      (latest['latitude'] as num).toDouble(),
-      (latest['longitude'] as num).toDouble(),
-    );
+
+    final point = LatLng(lat, lng);
     setState(() {
-      _hint = null;
+      _current = point;
       _hasFix = true;
-      _current = next;
-      _heading = (latest['heading'] as num?)?.toDouble() ?? _heading;
-      _route
-        ..clear()
-        ..addAll(RouteMetrics.routePointsFromLogs(_locationLogs));
+      _heading = candidate['heading'] ?? _heading;
+      _locationLogs.add(candidate);
+      _route.add(point);
+      _hint = null;
     });
+
     _moveIfFollowing();
   }
 
-  void _moveIfFollowing() {
-    if (!_follow || !_mapReady) return;
-    try {
-      _mapController.move(_current, _mapController.camera.zoom);
-    } catch (_) {}
+  void _tick() {
+    if (!mounted) return;
+    final start = _shiftStart;
+    if (start != null) {
+      setState(() => _elapsed = DateTime.now().difference(start));
+    }
   }
 
-  Future<void> _logVisit() async {
-    if (_busy) return;
-    if (!_hasFix) {
-      setState(() => _hint = 'Wait for a GPS fix before logging a visit.');
-      return;
+  void _moveIfFollowing() {
+    if (!_mapReady || !_follow) return;
+    _mapController.move(_current, _mapController.camera.zoom);
+  }
+
+  Future<void> _showClientDetails(ClientModel client) async {
+    final distM = ClientService.calculateDistanceMeters(
+      _current.latitude,
+      _current.longitude,
+      client.lat,
+      client.lng,
+    );
+    final isInside = distM <= client.radiusM;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.storefront, color: AppColors.gold, size: 28),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    client.name,
+                    style: const TextStyle(
+                      color: AppColors.cream,
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              client.address,
+              style: const TextStyle(color: AppColors.muted, fontSize: 14),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: isInside
+                        ? Colors.green.withValues(alpha: 0.2)
+                        : Colors.orange.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: isInside ? Colors.green : Colors.orange,
+                    ),
+                  ),
+                  child: Text(
+                    isInside
+                        ? 'Inside Geofence (${distM.round()} m)'
+                        : 'Outside Geofence (${distM.round()} m away)',
+                    style: TextStyle(
+                      color: isInside ? Colors.greenAccent : Colors.orangeAccent,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Radius: ${client.radiusM}m',
+                  style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+            SizedBox(
+              width: double.infinity,
+              child: CreamButton(
+                label: 'Check In & Log Visit',
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  _logVisit(preselectedClient: client);
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _logVisit({ClientModel? preselectedClient}) async {
+    if (_clients.isEmpty) {
+      await _loadClients();
+    }
+
+    ClientModel? chosenClient = preselectedClient;
+    if (chosenClient == null && _clients.isNotEmpty) {
+      // Sort clients by distance
+      final sorted = List<ClientModel>.from(_clients);
+      sorted.sort((a, b) {
+        final distA = ClientService.calculateDistanceMeters(
+          _current.latitude,
+          _current.longitude,
+          a.lat,
+          a.lng,
+        );
+        final distB = ClientService.calculateDistanceMeters(
+          _current.latitude,
+          _current.longitude,
+          b.lat,
+          b.lng,
+        );
+        return distA.compareTo(distB);
+      });
+      chosenClient = sorted.first;
     }
 
     final noteController = TextEditingController();
-    final note = await showDialog<String>(
+    final clientNotifier = ValueNotifier<ClientModel?>(chosenClient);
+
+    final confirmed = await showModalBottomSheet<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: AppColors.card,
-        title: const Text(
-          'Log visit',
-          style: TextStyle(color: AppColors.cream),
-        ),
-        content: TextField(
-          controller: noteController,
-          maxLength: 120,
-          maxLines: 2,
-          style: const TextStyle(color: AppColors.cream),
-          decoration: const InputDecoration(
-            hintText: 'Optional note',
-            hintStyle: TextStyle(color: AppColors.muted),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(null),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(''),
-            child: const Text('Skip note'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(dialogContext)
-                .pop(noteController.text.trim()),
-            child: const Text('Save visit'),
-          ),
-        ],
+      isScrollControlled: true,
+      backgroundColor: AppColors.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
+      builder: (ctx) {
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            24,
+            20,
+            24,
+            MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Log Client Visit',
+                style: TextStyle(
+                  color: AppColors.cream,
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (_clients.isNotEmpty) ...[
+                const Text(
+                  'Select Client:',
+                  style: TextStyle(color: AppColors.gold, fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                ValueListenableBuilder<ClientModel?>(
+                  valueListenable: clientNotifier,
+                  builder: (context, selected, _) {
+                    return Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      decoration: BoxDecoration(
+                        color: AppColors.cardHighlight,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<ClientModel>(
+                          isExpanded: true,
+                          value: selected,
+                          dropdownColor: AppColors.card,
+                          style: const TextStyle(color: AppColors.cream),
+                          items: _clients.map((c) {
+                            final dist = ClientService.calculateDistanceMeters(
+                              _current.latitude,
+                              _current.longitude,
+                              c.lat,
+                              c.lng,
+                            );
+                            final inGeofence = dist <= c.radiusM;
+                            return DropdownMenuItem<ClientModel>(
+                              value: c,
+                              child: Text(
+                                '${c.name} (${dist.round()}m ${inGeofence ? "✓" : ""})',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            );
+                          }).toList(),
+                          onChanged: (val) {
+                            clientNotifier.value = val;
+                          },
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 16),
+              ],
+              TextField(
+                controller: noteController,
+                maxLength: 120,
+                maxLines: 2,
+                style: const TextStyle(color: AppColors.cream),
+                decoration: const InputDecoration(
+                  hintText: 'Visit note (optional)',
+                  hintStyle: TextStyle(color: AppColors.muted),
+                  filled: true,
+                  fillColor: AppColors.cardHighlight,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.all(Radius.circular(14)),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: CreamButton(
+                  label: 'Save & Complete Visit',
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
+
+    final finalClient = clientNotifier.value;
+    final note = noteController.text.trim();
     noteController.dispose();
-    if (note == null || !mounted) return;
+    clientNotifier.dispose();
+
+    if (confirmed != true || !mounted) return;
 
     setState(() => _busy = true);
     try {
       final loggedAt = DateTime.now().toIso8601String();
+      final clientId = finalClient?.id ?? 1;
+
       final visitId = await DatabaseHelper.instance.insertVisit(
         driverId: widget.user.driverId,
         timestamp: loggedAt,
+        clientId: clientId,
         latitude: _current.latitude,
         longitude: _current.longitude,
         shiftId: _shiftId,
         note: note.isEmpty ? null : note,
       );
 
-      // Attempt backend check-in/out
+      // Attempt immediate backend check-in/out
       try {
         final visit = await ApiClient.post('/visits/start', body: {
-          'clientId': 1, // Mock or fetch actual
+          'clientId': clientId,
           'lat': _current.latitude,
           'lng': _current.longitude,
           'accuracyM': 10.0,
         });
 
-        if (visit != null) {
+        if (visit != null && visit['id'] != null) {
           final serverId = visit['id'];
           await ApiClient.post('/visits/$serverId/end', body: {
             'lat': _current.latitude,
             'lng': _current.longitude,
             'accuracyM': 10.0,
-            'notes': note.isEmpty ? 'Visit logged from GPS tracker' : note,
+            'notes': note.isEmpty ? 'Visit completed' : note,
           });
           await DatabaseHelper.instance.markVisitSynced(visitId);
         }
       } catch (e) {
-        debugPrint('Failed backend visit log: $e');
+        debugPrint('Offline visit saved, sync will retry: $e');
         await DatabaseHelper.instance.incrementVisitRetry(visitId);
       }
 
       if (!mounted) return;
       setState(() {
         _visits.add({
+          'client_id': clientId,
           'latitude': _current.latitude,
           'longitude': _current.longitude,
           'timestamp': loggedAt,
-          'note': note,
+          'note': note.isEmpty ? (finalClient?.name ?? 'Visit') : '${finalClient?.name ?? ""}: $note',
         });
         _busy = false;
         _hint = null;
       });
+
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Visit logged')),
+        SnackBar(content: Text('Visit logged for ${finalClient?.name ?? "Client"}')),
       );
     } catch (error) {
       if (!mounted) return;
@@ -335,7 +531,7 @@ class _MapScreenState extends State<MapScreen> {
           style: TextStyle(color: AppColors.cream),
         ),
         content: const Text(
-          'This will end your current shift and stop GPS tracking.',
+          'This will upload any buffered data, end your shift on the backend, and stop GPS tracking.',
           style: TextStyle(color: AppColors.muted),
         ),
         actions: [
@@ -354,14 +550,24 @@ class _MapScreenState extends State<MapScreen> {
 
     setState(() => _stopping = true);
     await stopBackgroundTracking();
+
+    // Flush any pending GPS logs and visits to backend BEFORE closing the shift
+    try {
+      await SyncService.syncAll();
+    } catch (_) {}
+
+    // End backend shift
+    try {
+      await ApiClient.post('/shifts/end');
+    } catch (_) {}
+
+    // Close local shift
     if (_shiftId != null) {
       await DatabaseHelper.instance.endShift(_shiftId!);
     } else {
       await DatabaseHelper.instance.endActiveShift(widget.user.driverId);
     }
-    try {
-      await ApiClient.post('/shifts/end');
-    } catch (_) {}
+
     if (!mounted) return;
     Navigator.of(context).pop(true);
   }
@@ -388,7 +594,7 @@ class _MapScreenState extends State<MapScreen> {
             options: MapOptions(
               backgroundColor: AppColors.background,
               initialCenter: _current,
-              initialZoom: 16,
+              initialZoom: 15,
               onMapReady: () {
                 _mapReady = true;
                 _moveIfFollowing();
@@ -404,8 +610,7 @@ class _MapScreenState extends State<MapScreen> {
                 TileLayer(
                   urlTemplate: LiveMapConfig.tileUrl,
                   subdomains: LiveMapConfig.tileSubdomains,
-                  userAgentPackageName:
-                      LiveMapConfig.userAgentPackageName,
+                  userAgentPackageName: LiveMapConfig.userAgentPackageName,
                   errorTileCallback: (tile, error, stackTrace) {
                     if (!_offlineTiles && mounted) {
                       setState(() {
@@ -430,10 +635,23 @@ class _MapScreenState extends State<MapScreen> {
                     ),
                   ],
                 ),
+              // Circular geofence overlays for each client
+              CircleLayer(
+                circles: [
+                  for (final client in _clients)
+                    CircleMarker(
+                      point: LatLng(client.lat, client.lng),
+                      radius: client.radiusM.toDouble(),
+                      useRadiusInMeter: true,
+                      color: AppColors.gold.withValues(alpha: 0.12),
+                      borderColor: AppColors.gold.withValues(alpha: 0.6),
+                      borderStrokeWidth: 1.5,
+                    ),
+                ],
+              ),
+              // Route polylines
               PolylineLayer(
                 polylines: [
-                  // The broad line underneath makes the route stand out on
-                  // dark street tiles without changing the white route color.
                   Polyline(
                     points: _route,
                     color: LiveMapConfig.routeGlowColor,
@@ -446,27 +664,63 @@ class _MapScreenState extends State<MapScreen> {
                   ),
                 ],
               ),
+              // Markers: Clients, visits, and current GPS position
               MarkerLayer(
                 markers: [
+                  // Client Pins
+                  for (final client in _clients)
+                    Marker(
+                      point: LatLng(client.lat, client.lng),
+                      width: 44,
+                      height: 44,
+                      child: GestureDetector(
+                        onTap: () => _showClientDetails(client),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: AppColors.card.withValues(alpha: 0.9),
+                            border: Border.all(color: AppColors.gold, width: 2),
+                            boxShadow: const [
+                              BoxShadow(color: Colors.black45, blurRadius: 4),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.storefront,
+                            color: AppColors.gold,
+                            size: 22,
+                          ),
+                        ),
+                      ),
+                    ),
+                  // Logged Visits Pins
                   for (final visit in _visits)
-                    if (visit['latitude'] is num &&
-                        visit['longitude'] is num)
+                    if (visit['latitude'] is num && visit['longitude'] is num)
                       Marker(
                         point: LatLng(
                           (visit['latitude'] as num).toDouble(),
                           (visit['longitude'] as num).toDouble(),
                         ),
-                        width: 40,
-                        height: 40,
+                        width: 38,
+                        height: 38,
                         child: GestureDetector(
                           onTap: () => _showVisitNote(visit),
-                          child: const Icon(
-                            Icons.location_on,
-                            color: AppColors.gold,
-                            size: 34,
+                          child: Container(
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Colors.green,
+                              boxShadow: [
+                                BoxShadow(color: Colors.black45, blurRadius: 4),
+                              ],
+                            ),
+                            child: const Icon(
+                              Icons.check,
+                              color: Colors.white,
+                              size: 22,
+                            ),
                           ),
                         ),
                       ),
+                  // Current Driver GPS Position
                   if (_hasFix)
                     Marker(
                       point: _current,
@@ -556,17 +810,6 @@ class _MapScreenState extends State<MapScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  const Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      '© OpenStreetMap contributors © CARTO',
-                      style: TextStyle(
-                        color: AppColors.muted,
-                        fontSize: 9,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
                   Row(
                     children: [
                       Expanded(
@@ -584,10 +827,10 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                       const SizedBox(width: 8),
                       SizedBox(
-                        width: 72,
+                        width: 84,
                         height: 62,
                         child: ElevatedButton(
-                          onPressed: _busy || _stopping ? null : _logVisit,
+                          onPressed: _busy || _stopping ? null : () => _logVisit(),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppColors.cream,
                             foregroundColor: AppColors.buttonText,
@@ -599,11 +842,11 @@ class _MapScreenState extends State<MapScreen> {
                           child: const Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.add, size: 20),
+                              Icon(Icons.add_location_alt, size: 20),
                               Text(
                                 'Log Visit',
                                 style: TextStyle(
-                                  fontSize: 10,
+                                  fontSize: 11,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
@@ -638,11 +881,11 @@ class _MapScreenState extends State<MapScreen> {
       builder: (dialogContext) => AlertDialog(
         backgroundColor: AppColors.card,
         title: const Text(
-          'Visit',
+          'Completed Visit',
           style: TextStyle(color: AppColors.cream),
         ),
         content: Text(
-          note == null || note.isEmpty ? 'No note was added.' : note,
+          note == null || note.isEmpty ? 'Visit recorded on map.' : note,
           style: const TextStyle(color: AppColors.muted),
         ),
         actions: [
@@ -665,32 +908,30 @@ class _MetricCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 62,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: AppColors.card.withValues(alpha: 0.96),
+        color: AppColors.card.withValues(alpha: 0.94),
         borderRadius: BorderRadius.circular(16),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Text(
             label,
             style: const TextStyle(
               color: AppColors.muted,
               fontSize: 10,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w600,
               letterSpacing: 0.8,
             ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 2),
           Text(
             value,
             style: const TextStyle(
               color: AppColors.cream,
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
+              fontSize: 17,
+              fontWeight: FontWeight.bold,
             ),
           ),
         ],
@@ -700,39 +941,34 @@ class _MetricCard extends StatelessWidget {
 }
 
 class _HudChip extends StatelessWidget {
-  const _HudChip({
-    required this.icon,
-    required this.label,
-    this.expand = false,
-  });
+  const _HudChip({required this.icon, required this.label});
 
   final IconData icon;
   final String label;
-  final bool expand;
 
   @override
   Widget build(BuildContext context) {
-    final child = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
         color: AppColors.card.withValues(alpha: 0.94),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
-        mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, color: AppColors.gold, size: 18),
-          const SizedBox(width: 8),
+          Icon(icon, color: AppColors.gold, size: 16),
+          const SizedBox(width: 6),
           Text(
             label,
             style: const TextStyle(
               color: AppColors.cream,
-              fontWeight: FontWeight.w700,
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
             ),
           ),
         ],
       ),
     );
-    return expand ? SizedBox(width: double.infinity, child: child) : child;
   }
 }
