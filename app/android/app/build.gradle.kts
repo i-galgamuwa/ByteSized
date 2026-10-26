@@ -7,7 +7,6 @@ plugins {
 android {
     namespace = "com.example.gps_sales_tracker"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
 
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
@@ -52,3 +51,4 @@ dependencies {
 flutter {
     source = "../.."
 }
+
