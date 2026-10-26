@@ -5,9 +5,9 @@ class LiveMapConfig {
   const LiveMapConfig._();
 
   static const tileUrl =
-      'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
-  static const tileSubdomains = ['a', 'b', 'c', 'd'];
-  static const userAgentPackageName = 'com.example.gps_sales_tracker';
+      'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  static const tileSubdomains = <String>[];
+  static const userAgentPackageName = 'ByteSizedTracker/1.0';
   static const routeColor = Colors.white;
   static const routeWidth = 4.5;
   static const routeGlowColor = Color(0x99FFFFFF);

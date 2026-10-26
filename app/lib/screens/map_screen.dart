@@ -122,18 +122,24 @@ class _MapScreenState extends State<MapScreen> {
     if (_route.isEmpty) {
       try {
         final last = await Geolocator.getLastKnownPosition();
-        final age = last == null
-            ? null
-            : DateTime.now().difference(last.timestamp.toLocal());
         if (last != null &&
-            last.accuracy <= RouteMetrics.maximumAccuracyMeters &&
-            age != null &&
-            !age.isNegative &&
-            age <= const Duration(seconds: 10)) {
+            last.accuracy <= RouteMetrics.maximumAccuracyMeters) {
           _current = LatLng(last.latitude, last.longitude);
           _heading = last.heading;
           _hasFix = true;
         }
+      } catch (_) {}
+    }
+
+    if (!_hasFix) {
+      try {
+        final fresh = await Geolocator.getCurrentPosition(
+          desiredAccuracy: LocationAccuracy.high,
+          timeLimit: const Duration(seconds: 4),
+        );
+        _current = LatLng(fresh.latitude, fresh.longitude);
+        _heading = fresh.heading;
+        _hasFix = true;
       } catch (_) {}
     }
 
@@ -650,20 +656,21 @@ class _MapScreenState extends State<MapScreen> {
                 ],
               ),
               // Route polylines
-              PolylineLayer(
-                polylines: [
-                  Polyline(
-                    points: _route,
-                    color: LiveMapConfig.routeGlowColor,
-                    strokeWidth: LiveMapConfig.routeGlowWidth,
-                  ),
-                  Polyline(
-                    points: _route,
-                    color: LiveMapConfig.routeColor,
-                    strokeWidth: LiveMapConfig.routeWidth,
-                  ),
-                ],
-              ),
+              if (_route.length >= 2)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(
+                      points: _route,
+                      color: LiveMapConfig.routeGlowColor,
+                      strokeWidth: LiveMapConfig.routeGlowWidth,
+                    ),
+                    Polyline(
+                      points: _route,
+                      color: LiveMapConfig.routeColor,
+                      strokeWidth: LiveMapConfig.routeWidth,
+                    ),
+                  ],
+                ),
               // Markers: Clients, visits, and current GPS position
               MarkerLayer(
                 markers: [
@@ -746,7 +753,7 @@ class _MapScreenState extends State<MapScreen> {
               RichAttributionWidget(
                 attributions: [
                   TextSourceAttribution(
-                    '© OpenStreetMap contributors © CARTO',
+                    '© OpenStreetMap contributors',
                   ),
                 ],
               ),
@@ -797,15 +804,23 @@ class _MapScreenState extends State<MapScreen> {
                     child: FloatingActionButton.small(
                       heroTag: 'follow_me',
                       backgroundColor:
-                          _follow ? AppColors.gold : AppColors.card,
+                          _follow ? AppColors.gold : AppColors.cardHighlight,
                       foregroundColor:
                           _follow ? AppColors.buttonText : AppColors.cream,
-                      onPressed: !_hasFix
-                          ? null
-                          : () {
-                              setState(() => _follow = true);
-                              _moveIfFollowing();
-                            },
+                      onPressed: () async {
+                        setState(() => _follow = true);
+                        if (!_hasFix) {
+                          try {
+                            final pos = await Geolocator.getCurrentPosition(
+                              desiredAccuracy: LocationAccuracy.high,
+                              timeLimit: const Duration(seconds: 4),
+                            );
+                            _current = LatLng(pos.latitude, pos.longitude);
+                            _hasFix = true;
+                          } catch (_) {}
+                        }
+                        _moveIfFollowing();
+                      },
                       child: const Icon(Icons.my_location),
                     ),
                   ),
@@ -827,13 +842,15 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                       const SizedBox(width: 8),
                       SizedBox(
-                        width: 84,
+                        width: 92,
                         height: 62,
                         child: ElevatedButton(
                           onPressed: _busy || _stopping ? null : () => _logVisit(),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.cream,
-                            foregroundColor: AppColors.buttonText,
+                            backgroundColor: const Color(0xFFE5A93C),
+                            foregroundColor: const Color(0xFF1A0F0A),
+                            disabledBackgroundColor: const Color(0xFF5A4430),
+                            elevation: 4,
                             padding: const EdgeInsets.symmetric(vertical: 6),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(16),
@@ -842,12 +859,14 @@ class _MapScreenState extends State<MapScreen> {
                           child: const Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.add_location_alt, size: 20),
+                              Icon(Icons.add_location_alt, size: 22, color: Color(0xFF1A0F0A)),
+                              SizedBox(height: 2),
                               Text(
                                 'Log Visit',
                                 style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF1A0F0A),
                                 ),
                               ),
                             ],
@@ -859,10 +878,37 @@ class _MapScreenState extends State<MapScreen> {
                   const SizedBox(height: 10),
                   SizedBox(
                     width: double.infinity,
-                    child: CreamButton(
-                      label: 'Stop Tracking',
-                      busy: _stopping,
-                      onPressed: _stopTracking,
+                    height: 54,
+                    child: FilledButton.icon(
+                      onPressed: _stopping ? null : _stopTracking,
+                      icon: _stopping
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.stop_circle_outlined, size: 22, color: Colors.white),
+                      label: Text(
+                        _stopping ? 'Stopping Shift...' : 'Stop Tracking',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFFC0392B),
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: const Color(0xFF6B221B),
+                        elevation: 3,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(28),
+                        ),
+                      ),
                     ),
                   ),
                 ],

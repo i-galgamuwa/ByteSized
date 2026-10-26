@@ -179,20 +179,21 @@ class _ShiftRoutePreviewState extends State<_ShiftRoutePreview> {
                     ),
                   ],
                 ),
-                PolylineLayer(
-                  polylines: [
-                    Polyline(
-                      points: points,
-                      color: LiveMapConfig.routeGlowColor,
-                      strokeWidth: LiveMapConfig.routeGlowWidth,
-                    ),
-                    Polyline(
-                      points: points,
-                      color: LiveMapConfig.routeColor,
-                      strokeWidth: LiveMapConfig.routeWidth,
-                    ),
-                  ],
-                ),
+                if (points.length >= 2)
+                  PolylineLayer(
+                    polylines: [
+                      Polyline(
+                        points: points,
+                        color: LiveMapConfig.routeGlowColor,
+                        strokeWidth: LiveMapConfig.routeGlowWidth,
+                      ),
+                      Polyline(
+                        points: points,
+                        color: LiveMapConfig.routeColor,
+                        strokeWidth: LiveMapConfig.routeWidth,
+                      ),
+                    ],
+                  ),
                 MarkerLayer(
                   markers: [
                     for (final visit in data.visits)
@@ -216,7 +217,7 @@ class _ShiftRoutePreviewState extends State<_ShiftRoutePreview> {
                 RichAttributionWidget(
                   attributions: [
                     TextSourceAttribution(
-                      '© OpenStreetMap contributors © CARTO',
+                      '© OpenStreetMap contributors',
                     ),
                   ],
                 ),

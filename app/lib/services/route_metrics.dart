@@ -5,7 +5,7 @@ import 'package:latlong2/latlong.dart';
 class RouteMetrics {
   const RouteMetrics._();
 
-  static const double maximumAccuracyMeters = 25;
+  static const double maximumAccuracyMeters = 80.0;
   static const double maximumImpliedSpeedMetersPerSecond = 60;
   static const double minimumDistanceMeters = 10;
 
