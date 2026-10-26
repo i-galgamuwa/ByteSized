@@ -243,7 +243,7 @@ class DatabaseHelper {
     final db = await database;
     final resolvedShiftId = shiftId ?? await getActiveShiftId();
     return db.insert(tableLocationLogs, {
-      'client_id': clientId?.toString() ?? _uuid.v4(),
+      'client_id': _uuid.v4(),
       'latitude': latitude,
       'longitude': longitude,
       'timestamp': timestamp,
@@ -384,4 +384,5 @@ class DatabaseHelper {
     );
   }
 }
+
 

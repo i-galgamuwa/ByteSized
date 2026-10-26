@@ -11,6 +11,6 @@ class LiveMapConfig {
   static const routeColor = Colors.white;
   static const routeWidth = 4.5;
   static const routeGlowColor = Color(0x99FFFFFF);
-  static const routeGlowWidth = 10;
+  static const routeGlowWidth = 10.0;
   static const mapTint = Color(0x401A0F0A);
 }
