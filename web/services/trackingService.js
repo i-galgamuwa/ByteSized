@@ -89,7 +89,7 @@ function recentRange(days) {
 
 async function getLiveLocations(token) {
   const positions = (await backend.get('/tracking/live', token)) || [];
-  return positions.map(mapPosition).filter(hasFix);
+  return positions.map(mapPosition);
 }
 
 async function getActivityLogs(token, { repId, date, from, to, limit = 50 } = {}) {
@@ -230,7 +230,7 @@ async function getOverview(token, { days = 7, recentLimit = 25 } = {}) {
   ]);
   return {
     generatedAt: overview.generatedAt,
-    liveLocations: overview.liveReps.map(mapPosition).filter(hasFix),
+    liveLocations: overview.liveReps.map(mapPosition),
     logs: overview.recentVisits.map((v) => mapVisit(v, addresses)),
     metrics: {
       totalVisits: overview.metrics.totalVisits,

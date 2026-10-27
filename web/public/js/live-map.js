@@ -52,8 +52,15 @@ function timeAgo(iso) {
 }
 
 function upsertMarker(loc) {
-  if (typeof loc.lat !== 'number' || typeof loc.lng !== 'number') return;
   reps[loc.repId] = loc;
+
+  if (typeof loc.lat !== 'number' || typeof loc.lng !== 'number') {
+    if (markers[loc.repId]) {
+      map.removeLayer(markers[loc.repId]);
+      delete markers[loc.repId];
+    }
+    return;
+  }
 
   const icon = L.divIcon({
     html: `<span style="background:${statusColor(loc.status)}" class="block w-3.5 h-3.5 rounded-full ring-2 ring-white shadow"></span>`,

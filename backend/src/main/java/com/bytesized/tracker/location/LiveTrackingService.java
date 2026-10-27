@@ -68,15 +68,13 @@ public class LiveTrackingService {
             status = LiveStatus.OFF_SHIFT;
         } else if (visit != null) {
             status = LiveStatus.ON_VISIT;
-        } else if (last == null || last.getRecordedAt().isBefore(shift.get().getStartedAt())
-                || Duration.between(last.getRecordedAt(), Instant.now()).toMinutes() >= props.staleAfterMinutes()) {
+        } else if (last == null || Duration.between(last.getRecordedAt(), Instant.now()).toMinutes() >= props.staleAfterMinutes()) {
             status = LiveStatus.STALE;
         } else {
             status = LiveStatus.ACTIVE;
         }
-        // Only expose positions captured during the current shift.
-        boolean showPosition = last != null && shift.isPresent()
-                && !last.getRecordedAt().isBefore(shift.get().getStartedAt());
+        // Expose last known position whenever the rep is on shift
+        boolean showPosition = last != null && shift.isPresent();
         return new LivePosition(
                 rep.getId(),
                 rep.getFullName(),
@@ -88,7 +86,7 @@ public class LiveTrackingService {
                 showPosition ? last.getBattery() : null,
                 showPosition ? last.getRecordedAt() : null,
                 shift.map(Shift::getStartedAt).orElse(null),
-                visit == null ? null : visit.getId(),
-                visit == null ? null : visit.getClient().getName());
+                visit != null ? visit.getId() : null,
+                visit != null ? visit.getClient().getName() : null);
     }
 }
