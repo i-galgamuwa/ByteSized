@@ -650,8 +650,8 @@ class _MapScreenState extends State<MapScreen> {
                     icon: const Icon(Icons.check_circle_outline, size: 18),
                     label: const Text('Log Visit', style: TextStyle(fontWeight: FontWeight.bold)),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFE5A93C),
-                      foregroundColor: const Color(0xFF1A0F0A),
+                      backgroundColor: AppColors.verified,
+                      foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                     ),
@@ -900,7 +900,7 @@ class _MapScreenState extends State<MapScreen> {
           ElevatedButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFC0392B),
+              backgroundColor: AppColors.error,
               foregroundColor: Colors.white,
               elevation: 2,
             ),
@@ -1201,7 +1201,7 @@ class _MapScreenState extends State<MapScreen> {
                       width: double.infinity,
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF1E7E34),
+                        color: AppColors.verified,
                         borderRadius: BorderRadius.circular(14),
                         boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 6)],
                       ),
@@ -1332,9 +1332,9 @@ class _MapScreenState extends State<MapScreen> {
                         child: ElevatedButton(
                           onPressed: _busy || _stopping ? null : () => _logVisit(),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFFE5A93C),
-                            foregroundColor: const Color(0xFF1A0F0A),
-                            disabledBackgroundColor: const Color(0xFF5A4430),
+                            backgroundColor: AppColors.verified,
+                            foregroundColor: Colors.white,
+                            disabledBackgroundColor: AppColors.verified.withValues(alpha: 0.4),
                             elevation: 4,
                             padding: const EdgeInsets.symmetric(vertical: 6),
                             shape: RoundedRectangleBorder(
@@ -1344,14 +1344,14 @@ class _MapScreenState extends State<MapScreen> {
                           child: const Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.add_location_alt, size: 22, color: Color(0xFF1A0F0A)),
+                              Icon(Icons.add_location_alt, size: 22, color: Colors.white),
                               SizedBox(height: 2),
                               Text(
                                 'Log Visit',
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w800,
-                                  color: Color(0xFF1A0F0A),
+                                  color: Colors.white,
                                 ),
                               ),
                             ],
@@ -1386,7 +1386,7 @@ class _MapScreenState extends State<MapScreen> {
                         ),
                       ),
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFFC0392B),
+                        backgroundColor: AppColors.error,
                         foregroundColor: Colors.white,
                         disabledBackgroundColor: const Color(0xFF6B221B),
                         elevation: 3,
@@ -1423,8 +1423,8 @@ class _MapScreenState extends State<MapScreen> {
           ElevatedButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFE5A93C),
-              foregroundColor: const Color(0xFF1A0F0A),
+              backgroundColor: AppColors.accent,
+              foregroundColor: Colors.white,
             ),
             child: const Text('Close', style: TextStyle(fontWeight: FontWeight.bold)),
           ),

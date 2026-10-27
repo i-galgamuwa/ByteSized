@@ -171,8 +171,8 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFE5A93C),
-                foregroundColor: const Color(0xFF1A0F0A),
+                backgroundColor: AppColors.accent,
+                foregroundColor: Colors.white,
                 elevation: 2,
               ),
               onPressed: () => Navigator.of(ctx).pop(true),
@@ -292,11 +292,12 @@ class _HomeScreenState extends State<HomeScreen> {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: AppColors.cardHighlight.withValues(alpha: 0.6),
+                border: Border.all(color: AppColors.accent.withValues(alpha: 0.25), width: 3),
               ),
               child: const Icon(
                 Icons.directions_car_filled,
                 size: 72,
-                color: AppColors.cream,
+                color: AppColors.gold,
               ),
             ),
           ),
@@ -342,13 +343,27 @@ class _HomeScreenState extends State<HomeScreen> {
                         style: TextStyle(color: AppColors.muted),
                       ),
                       const SizedBox(height: 6),
-                      Text(
-                        statusLabel,
-                        style: const TextStyle(
-                          color: AppColors.cream,
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                        ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: _tracking ? AppColors.verified : AppColors.pending,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            statusLabel,
+                            style: const TextStyle(
+                              color: AppColors.cream,
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -400,4 +415,3 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 }
-

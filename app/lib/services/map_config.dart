@@ -10,7 +10,7 @@ class LiveMapConfig {
   static const userAgentPackageName = 'ByteSizedTracker/1.0';
   static const routeColor = Colors.white;
   static const routeWidth = 4.5;
-  static const routeGlowColor = Color(0x99FFFFFF);
+  static const routeGlowColor = Color(0x992563EB);
   static const routeGlowWidth = 10.0;
-  static const mapTint = Color(0x401A0F0A);
+  static const mapTint = Color(0x250F172A);
 }

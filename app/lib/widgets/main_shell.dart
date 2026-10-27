@@ -160,15 +160,29 @@ class _AppDrawer extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Text(
-                  'Sales Tracker',
-                  style: TextStyle(
-                    color: AppColors.gold,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                  ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                        color: AppColors.accent,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'TrackPoint',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 12),
@@ -178,10 +192,10 @@ class _AppDrawer extends StatelessWidget {
               _item(Icons.person_outline, 'Profile', 3),
               const Spacer(),
               ListTile(
-                leading: const Icon(Icons.logout, color: AppColors.cream),
+                leading: const Icon(Icons.logout, color: AppColors.muted),
                 title: const Text(
                   'Logout',
-                  style: TextStyle(color: AppColors.cream),
+                  style: TextStyle(color: AppColors.muted),
                 ),
                 onTap: onLogout,
               ),
@@ -197,20 +211,19 @@ class _AppDrawer extends StatelessWidget {
     return ListTile(
       leading: Icon(
         icon,
-        color: selected ? AppColors.gold : AppColors.cream,
+        color: selected ? AppColors.gold : AppColors.muted,
       ),
       title: Text(
         label,
         style: TextStyle(
-          color: selected ? AppColors.gold : AppColors.cream,
+          color: selected ? Colors.white : AppColors.muted,
           fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
         ),
       ),
       selected: selected,
-      selectedTileColor: AppColors.card,
+      selectedTileColor: AppColors.cardHighlight,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       onTap: () => onSelect(index),
     );
   }
 }
-

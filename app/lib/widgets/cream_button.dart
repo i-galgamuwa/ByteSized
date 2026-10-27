@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
 
-/// The big rounded cream button used on login, home, and profile.
+/// The big rounded primary action button used on login, home, and profile.
+/// Styled with Dashboard Accent Blue (#2563EB) and crisp white typography.
 class CreamButton extends StatelessWidget {
   const CreamButton({
     super.key,
@@ -23,9 +24,9 @@ class CreamButton extends StatelessWidget {
       child: FilledButton(
         onPressed: busy ? null : onPressed,
         style: FilledButton.styleFrom(
-          backgroundColor: const Color(0xFFE5A93C),
-          foregroundColor: const Color(0xFF1A0F0A),
-          disabledBackgroundColor: const Color(0xFF5A4430),
+          backgroundColor: AppColors.accent,
+          foregroundColor: Colors.white,
+          disabledBackgroundColor: AppColors.cardHighlight,
           elevation: 2,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(28),
@@ -37,7 +38,7 @@ class CreamButton extends StatelessWidget {
                 height: 22,
                 child: CircularProgressIndicator(
                   strokeWidth: 2,
-                  color: AppColors.buttonText,
+                  color: Colors.white,
                 ),
               )
             : Text(

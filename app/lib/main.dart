@@ -28,11 +28,11 @@ class GpsTrackerApp extends StatelessWidget {
         brightness: Brightness.dark,
         scaffoldBackgroundColor: AppColors.background,
         colorScheme: const ColorScheme.dark(
-          primary: AppColors.card,
-          secondary: AppColors.cream,
-          surface: AppColors.background,
-          onPrimary: AppColors.cream,
-          onSecondary: AppColors.buttonText,
+          primary: AppColors.accent,
+          secondary: AppColors.gold,
+          surface: AppColors.card,
+          onPrimary: Colors.white,
+          onSecondary: Colors.white,
           onSurface: AppColors.cream,
           error: AppColors.error,
         ),
@@ -70,7 +70,7 @@ class _AuthGateState extends State<AuthGate> {
             child: Scaffold(
               backgroundColor: Colors.transparent,
               body: Center(
-                child: CircularProgressIndicator(color: AppColors.cream),
+                child: CircularProgressIndicator(color: AppColors.accent),
               ),
             ),
           );
