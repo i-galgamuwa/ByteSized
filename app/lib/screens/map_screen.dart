@@ -7,6 +7,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
+import '../services/shift_schedule_service.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../background_tracking_service.dart';
@@ -57,6 +61,17 @@ class _MapScreenState extends State<MapScreen> {
   bool _hasFix = false;
   double _heading = 0;
   String? _hint;
+  final ShiftScheduleService _scheduleService = ShiftScheduleService();
+  List<ScheduledShift> _assignments = [];
+  ClientModel? _targetClient;
+  List<LatLng> _navigationPath = [];
+  Timer? _syncTimer;
+  Timer? _routeRefreshTimer;
+  DateTime? _dwellStartTime;
+  ClientModel? _activeVisitClient;
+  int? _activeVisitLocalId;
+  int? _activeVisitServerId;
+  String? _autoVisitBanner;
 
   @override
   void initState() {
@@ -72,15 +87,282 @@ class _MapScreenState extends State<MapScreen> {
       // Service is not running in widget tests / desktop.
     }
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    _syncTimer = Timer.periodic(const Duration(seconds: 6), (_) => _syncPendingLogs());
+    _routeRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) => _refreshNavigationRoute());
   }
 
   Future<void> _loadClients() async {
     try {
       final clients = await _clientService.getClients();
+      List<ScheduledShift> assignments = [];
+      try {
+        assignments = await _scheduleService.getUpcomingShifts();
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _clients = clients;
+        _assignments = assignments;
+        _updateTargetClient();
       });
+      _refreshNavigationRoute();
+    } catch (_) {}
+  }
+
+  void _updateTargetClient() {
+    if (_clients.isEmpty) return;
+
+    for (final a in _assignments) {
+      if (a.clientId != null) {
+        final visited = _visits.any((v) => v['client_id'] == a.clientId);
+        if (!visited) {
+          final match = _clients.cast<ClientModel?>().firstWhere(
+            (c) => c?.id == a.clientId,
+            orElse: () => null,
+          );
+          if (match != null) {
+            _targetClient = match;
+            return;
+          }
+        }
+      }
+    }
+
+    final unvisited = _clients.where((c) => !_visits.any((v) => v['client_id'] == c.id)).toList();
+    if (unvisited.isNotEmpty) {
+      unvisited.sort((a, b) {
+        final dA = ClientService.calculateDistanceMeters(_current.latitude, _current.longitude, a.lat, a.lng);
+        final dB = ClientService.calculateDistanceMeters(_current.latitude, _current.longitude, b.lat, b.lng);
+        return dA.compareTo(dB);
+      });
+      _targetClient = unvisited.first;
+    } else {
+      _targetClient = _clients.first;
+    }
+  }
+
+  void _setManualTargetClient(ClientModel client) {
+    setState(() {
+      _targetClient = client;
+    });
+    _refreshNavigationRoute();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Target route set to ${client.name}')),
+    );
+  }
+
+  Future<void> _refreshNavigationRoute() async {
+    final target = _targetClient;
+    if (target == null || !_hasFix) return;
+
+    final sLat = _current.latitude;
+    final sLng = _current.longitude;
+    final eLat = target.lat;
+    final eLng = target.lng;
+
+    try {
+      final url = Uri.parse(
+        'https://router.project-osrm.org/route/v1/driving/$sLng,$sLat;$eLng,$eLat?overview=full&geometries=geojson',
+      );
+      final res = await http.get(url).timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body);
+        final routes = data['routes'] as List?;
+        if (routes != null && routes.isNotEmpty) {
+          final geometry = routes[0]['geometry'];
+          final coords = geometry['coordinates'] as List?;
+          if (coords != null && coords.isNotEmpty) {
+            final path = coords.map<LatLng>((c) {
+              final lng = (c[0] as num).toDouble();
+              final lat = (c[1] as num).toDouble();
+              return LatLng(lat, lng);
+            }).toList();
+
+            if (mounted) {
+              setState(() {
+                _navigationPath = path;
+              });
+            }
+            return;
+          }
+        }
+      }
+    } catch (_) {}
+
+    if (mounted) {
+      setState(() {
+        _navigationPath = [_current, LatLng(eLat, eLng)];
+      });
+    }
+  }
+
+  Future<void> _openGoogleMapsNavigation(ClientModel client) async {
+    final lat = client.lat;
+    final lng = client.lng;
+    final navUri = Uri.parse('google.navigation:q=$lat,$lng&mode=d');
+    final webUri = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=$lat,$lng');
+
+    try {
+      if (await canLaunchUrl(navUri)) {
+        await launchUrl(navUri, mode: LaunchMode.externalApplication);
+        return;
+      }
+    } catch (_) {}
+
+    try {
+      if (await canLaunchUrl(webUri)) {
+        await launchUrl(webUri, mode: LaunchMode.externalApplication);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open navigation: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _checkGeofenceAndAutoVisit(LatLng pos) async {
+    final target = _targetClient;
+    if (target == null) return;
+
+    final dist = ClientService.calculateDistanceMeters(
+      pos.latitude,
+      pos.longitude,
+      target.lat,
+      target.lng,
+    );
+
+    final isInside = dist <= (target.radiusM + 30.0);
+
+    if (isInside && _activeVisitClient == null) {
+      _dwellStartTime ??= DateTime.now();
+      final dwellSeconds = DateTime.now().difference(_dwellStartTime!).inSeconds;
+
+      if (dwellSeconds >= 8) {
+        await _autoStartVisit(target);
+      } else {
+        if (_autoVisitBanner == null && mounted) {
+          setState(() {
+            _autoVisitBanner = 'Arrived at ${target.name}. Checking in... (${8 - dwellSeconds}s)';
+          });
+        }
+      }
+    } else if (!isInside && _activeVisitClient == null) {
+      _dwellStartTime = null;
+      if (_autoVisitBanner != null && mounted) {
+        setState(() {
+          _autoVisitBanner = null;
+        });
+      }
+    }
+
+    if (_activeVisitClient != null && dist > (target.radiusM + 50.0)) {
+      await _autoEndVisit(_activeVisitClient!);
+    }
+  }
+
+  Future<void> _autoStartVisit(ClientModel client) async {
+    if (_activeVisitClient != null) return;
+    try {
+      final loggedAt = DateTime.now().toIso8601String();
+      final visitId = await DatabaseHelper.instance.insertVisit(
+        driverId: widget.user.driverId,
+        timestamp: loggedAt,
+        clientId: client.id,
+        latitude: _current.latitude,
+        longitude: _current.longitude,
+        shiftId: _shiftId,
+        note: 'Auto-logged on arrival',
+      );
+
+      _activeVisitLocalId = visitId;
+      _activeVisitClient = client;
+
+      try {
+        final visit = await ApiClient.post('/visits/start', body: {
+          'clientId': client.id,
+          'lat': _current.latitude,
+          'lng': _current.longitude,
+          'accuracyM': 10.0,
+        });
+        if (visit != null && visit['id'] != null) {
+          _activeVisitServerId = visit['id'];
+        }
+      } catch (e) {
+        debugPrint('Backend visit start: ');
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _autoVisitBanner = '📍 Visited ${client.name} (In Progress)';
+        _visits.add({
+          'client_id': client.id,
+          'latitude': _current.latitude,
+          'longitude': _current.longitude,
+          'timestamp': loggedAt,
+          'note': '${client.name} (Auto-logged)',
+        });
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.green.shade800,
+          content: Text('📍 Arrived at ${client.name} — Visit started automatically!'),
+        ),
+      );
+    } catch (e) {
+      debugPrint('Auto start visit error: ');
+    }
+  }
+
+  Future<void> _autoEndVisit(ClientModel client) async {
+    if (_activeVisitClient == null) return;
+    final serverId = _activeVisitServerId;
+    final localId = _activeVisitLocalId;
+
+    try {
+      if (serverId != null) {
+        try {
+          await ApiClient.post('/visits/$serverId/end', body: {
+            'lat': _current.latitude,
+            'lng': _current.longitude,
+            'accuracyM': 10.0,
+            'notes': 'Completed visit (auto-checkout on departure)',
+          });
+          if (localId != null) {
+            await DatabaseHelper.instance.markVisitSynced(localId);
+          }
+        } catch (_) {}
+      }
+
+      final name = client.name;
+      _activeVisitClient = null;
+      _activeVisitServerId = null;
+      _activeVisitLocalId = null;
+      _dwellStartTime = null;
+
+      if (!mounted) return;
+      setState(() {
+        _autoVisitBanner = null;
+        _updateTargetClient();
+      });
+      _refreshNavigationRoute();
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.blue.shade800,
+          content: Text('✅ Left $name — Visit completed & verified!'),
+        ),
+      );
+    } catch (e) {
+      debugPrint('Auto end visit error: $e');
+    }
+  }
+
+  Future<void> _syncPendingLogs() async {
+    if (_stopping) return;
+    try {
+      await SyncService.syncLocationLogs();
     } catch (_) {}
   }
 
@@ -159,9 +441,15 @@ class _MapScreenState extends State<MapScreen> {
       }
     } catch (_) {}
 
+    try {
+      await ApiClient.post('/shifts/start');
+    } catch (_) {}
+
     if (!mounted) return;
     setState(() {});
     _moveIfFollowing();
+    _checkGeofenceAndAutoVisit(point);
+    unawaited(_syncPendingLogs());
   }
 
   Future<void> _watchConnectivity() async {
@@ -304,15 +592,42 @@ class _MapScreenState extends State<MapScreen> {
               ],
             ),
             const SizedBox(height: 24),
-            SizedBox(
-              width: double.infinity,
-              child: CreamButton(
-                label: 'Check In & Log Visit',
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  _logVisit(preselectedClient: client);
-                },
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    icon: const Icon(Icons.navigation, size: 18),
+                    label: const Text('Set Target', style: TextStyle(fontWeight: FontWeight.bold)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF2563EB),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    ),
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      _setManualTargetClient(client);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    icon: const Icon(Icons.check_circle_outline, size: 18),
+                    label: const Text('Log Visit', style: TextStyle(fontWeight: FontWeight.bold)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFE5A93C),
+                      foregroundColor: const Color(0xFF1A0F0A),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    ),
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      _logVisit(preselectedClient: client);
+                    },
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -543,11 +858,19 @@ class _MapScreenState extends State<MapScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Keep tracking'),
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.muted,
+            ),
+            child: const Text('Keep tracking', style: TextStyle(fontWeight: FontWeight.w600)),
           ),
           ElevatedButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Stop tracking'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFC0392B),
+              foregroundColor: Colors.white,
+              elevation: 2,
+            ),
+            child: const Text('Stop tracking', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -581,6 +904,8 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _syncTimer?.cancel();
+    _routeRefreshTimer?.cancel();
     _serviceSub?.cancel();
     _connectivitySub?.cancel();
     _mapController.dispose();
@@ -655,6 +980,22 @@ class _MapScreenState extends State<MapScreen> {
                     ),
                 ],
               ),
+              // Navigation Path (Google Maps style path to destination)
+              if (_navigationPath.length >= 2)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(
+                      points: _navigationPath,
+                      color: const Color(0x662563EB),
+                      strokeWidth: 8.0,
+                    ),
+                    Polyline(
+                      points: _navigationPath,
+                      color: const Color(0xFF2563EB),
+                      strokeWidth: 4.5,
+                    ),
+                  ],
+                ),
               // Route polylines
               if (_route.length >= 2)
                 PolylineLayer(
@@ -674,6 +1015,28 @@ class _MapScreenState extends State<MapScreen> {
               // Markers: Clients, visits, and current GPS position
               MarkerLayer(
                 markers: [
+                  // Active Navigation Target Pin Highlight
+                  if (_targetClient != null)
+                    Marker(
+                      point: LatLng(_targetClient!.lat, _targetClient!.lng),
+                      width: 52,
+                      height: 52,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: const Color(0xFF2563EB),
+                          border: Border.all(color: Colors.white, width: 2.5),
+                          boxShadow: const [
+                            BoxShadow(color: Colors.black54, blurRadius: 8),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.flag,
+                          color: Colors.white,
+                          size: 26,
+                        ),
+                      ),
+                    ),
                   // Client Pins
                   for (final client in _clients)
                     Marker(
@@ -795,6 +1158,94 @@ class _MapScreenState extends State<MapScreen> {
                       child: Text(
                         _hint!,
                         style: const TextStyle(color: AppColors.cream),
+                      ),
+                    ),
+                  ],
+                  if (_autoVisitBanner != null) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1E7E34),
+                        borderRadius: BorderRadius.circular(14),
+                        boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 6)],
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.check_circle, color: Colors.greenAccent, size: 20),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _autoVisitBanner!,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (_targetClient != null) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.card.withValues(alpha: 0.96),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFF2563EB), width: 1.5),
+                        boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 6)],
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF2563EB).withValues(alpha: 0.2),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.navigation, color: Color(0xFF38BDF8), size: 20),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Next Stop: ${_targetClient!.name}',
+                                  style: const TextStyle(
+                                    color: AppColors.cream,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Text(
+                                  '${(ClientService.calculateDistanceMeters(_current.latitude, _current.longitude, _targetClient!.lat, _targetClient!.lng) / 1000).toStringAsFixed(1)} km away · Auto-logs on arrival',
+                                  style: const TextStyle(color: AppColors.muted, fontSize: 11),
+                                ),
+                              ],
+                            ),
+                          ),
+                          ElevatedButton.icon(
+                            onPressed: () => _openGoogleMapsNavigation(_targetClient!),
+                            icon: const Icon(Icons.map, size: 15),
+                            label: const Text('Maps', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF2563EB),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -935,9 +1386,13 @@ class _MapScreenState extends State<MapScreen> {
           style: const TextStyle(color: AppColors.muted),
         ),
         actions: [
-          TextButton(
+          ElevatedButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Close'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFE5A93C),
+              foregroundColor: const Color(0xFF1A0F0A),
+            ),
+            child: const Text('Close', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),

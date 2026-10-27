@@ -149,21 +149,34 @@ class _HomeScreenState extends State<HomeScreen> {
       final agreed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Location & Privacy Consent'),
+          backgroundColor: AppColors.card,
+          title: const Text(
+            'Location & Privacy Consent',
+            style: TextStyle(color: AppColors.cream),
+          ),
           content: const Text(
             'We track your GPS route and client check-ins strictly during your active shift to verify routes and ensure safety. '
             'Tracking completely stops when you end your shift or log out.\n\n'
             'All data is secured and transmitted over HTTPS.\n\n'
             'Do you consent to this tracking?',
+            style: TextStyle(color: AppColors.muted),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel'),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.muted,
+              ),
+              child: const Text('Cancel', style: TextStyle(fontWeight: FontWeight.w600)),
             ),
             ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFE5A93C),
+                foregroundColor: const Color(0xFF1A0F0A),
+                elevation: 2,
+              ),
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('I Consent'),
+              child: const Text('I Consent', style: TextStyle(fontWeight: FontWeight.bold)),
             ),
           ],
         ),

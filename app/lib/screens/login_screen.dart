@@ -101,15 +101,23 @@ class _LoginScreenState extends State<LoginScreen> {
               runSpacing: 8,
               children: [
                 ActionChip(
-                  label: const Text('Emulator (10.0.2.2)', style: TextStyle(fontSize: 12)),
+                  backgroundColor: AppColors.cardHighlight,
+                  label: const Text(
+                    'Emulator (10.0.2.2)',
+                    style: TextStyle(fontSize: 12, color: AppColors.gold, fontWeight: FontWeight.w600),
+                  ),
                   onPressed: () {
                     controller.text = 'http://10.0.2.2:8080/api/v1';
                   },
                 ),
                 ActionChip(
-                  label: const Text('Localhost (8080)', style: TextStyle(fontSize: 12)),
+                  backgroundColor: AppColors.cardHighlight,
+                  label: const Text(
+                    'USB / Localhost (8080)',
+                    style: TextStyle(fontSize: 12, color: AppColors.gold, fontWeight: FontWeight.w600),
+                  ),
                   onPressed: () {
-                    controller.text = 'http://localhost:8080/api/v1';
+                    controller.text = 'http://127.0.0.1:8080/api/v1';
                   },
                 ),
               ],
@@ -119,9 +127,17 @@ class _LoginScreenState extends State<LoginScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.muted,
+            ),
+            child: const Text('Cancel', style: TextStyle(fontWeight: FontWeight.w600)),
           ),
           ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFE5A93C),
+              foregroundColor: const Color(0xFF1A0F0A),
+              elevation: 2,
+            ),
             onPressed: () async {
               await ApiClient.setCustomBaseUrl(controller.text.trim());
               if (!mounted) return;
@@ -131,7 +147,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 SnackBar(content: Text('Server set to: ${ApiClient.baseUrl}')),
               );
             },
-            child: const Text('Save'),
+            child: const Text('Save', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -244,7 +260,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       const SizedBox(height: 4),
                       Text(
                         'Server: ${ApiClient.baseUrl}',
-                        style: const TextStyle(color: AppColors.cardHighlight, fontSize: 11),
+                        style: const TextStyle(color: AppColors.muted, fontSize: 11),
                       ),
                     ],
                   ),

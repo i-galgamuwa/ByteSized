@@ -23,9 +23,10 @@ class CreamButton extends StatelessWidget {
       child: FilledButton(
         onPressed: busy ? null : onPressed,
         style: FilledButton.styleFrom(
-          backgroundColor: AppColors.cream,
-          foregroundColor: AppColors.buttonText,
-          disabledBackgroundColor: AppColors.muted,
+          backgroundColor: const Color(0xFFE5A93C),
+          foregroundColor: const Color(0xFF1A0F0A),
+          disabledBackgroundColor: const Color(0xFF5A4430),
+          elevation: 2,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(28),
           ),

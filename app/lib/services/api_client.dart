@@ -24,12 +24,7 @@ class ApiClient {
   static String get defaultBaseUrl {
     const fromEnv = String.fromEnvironment('BASE_URL', defaultValue: '');
     if (fromEnv.isNotEmpty) return fromEnv;
-    try {
-      if (Platform.isAndroid) {
-        return 'http://10.0.2.2:8080/api/v1';
-      }
-    } catch (_) {}
-    return 'http://localhost:8080/api/v1';
+    return 'http://127.0.0.1:8080/api/v1';
   }
 
   static String get baseUrl {
