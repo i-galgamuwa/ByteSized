@@ -26,6 +26,7 @@ public class SecurityConfig {
                 .headers(h -> h.frameOptions(f -> f.sameOrigin()))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/v1/auth/**").permitAll()
+                        .requestMatchers("/api/v1/routing/**").permitAll()
                         // The WebSocket handshake is public; STOMP CONNECT frames are authenticated in WebSocketConfig.
                         .requestMatchers("/ws/**").permitAll()
                         .requestMatchers("/api/**").authenticated()

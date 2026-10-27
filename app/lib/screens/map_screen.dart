@@ -159,11 +159,41 @@ class _MapScreenState extends State<MapScreen> {
     final eLat = target.lat;
     final eLng = target.lng;
 
+    // 1. Try backend routing proxy first (reliable over USB cable adb reverse)
+    try {
+      final res = await ApiClient.get(
+        '/routing/directions?startLat=' + sLat.toString() + '&startLng=' + sLng.toString() + '&endLat=' + eLat.toString() + '&endLng=' + eLng.toString(),
+      );
+      if (res != null && res['coordinates'] is List) {
+        final rawCoords = res['coordinates'] as List;
+        if (rawCoords.isNotEmpty) {
+          final path = rawCoords.map<LatLng>((c) {
+            final lng = (c[0] as num).toDouble();
+            final lat = (c[1] as num).toDouble();
+            return LatLng(lat, lng);
+          }).toList();
+
+          if (mounted) {
+            setState(() {
+              _navigationPath = path;
+            });
+          }
+          return;
+        }
+      }
+    } catch (e) {
+      debugPrint('Backend routing proxy error: ' + e.toString());
+    }
+
+    // 2. Fallback to direct OSRM with proper User-Agent
     try {
       final url = Uri.parse(
-        'https://router.project-osrm.org/route/v1/driving/$sLng,$sLat;$eLng,$eLat?overview=full&geometries=geojson',
+        'https://router.project-osrm.org/route/v1/driving/' + sLng.toString() + ',' + sLat.toString() + ';' + eLng.toString() + ',' + eLat.toString() + '?overview=full&geometries=geojson',
       );
-      final res = await http.get(url).timeout(const Duration(seconds: 4));
+      final res = await http.get(
+        url,
+        headers: {'User-Agent': 'ByteSizedTracker/1.0'},
+      ).timeout(const Duration(seconds: 4));
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
         final routes = data['routes'] as List?;
@@ -188,6 +218,7 @@ class _MapScreenState extends State<MapScreen> {
       }
     } catch (_) {}
 
+    // 3. Fallback to straight line if both routing methods fail
     if (mounted) {
       setState(() {
         _navigationPath = [_current, LatLng(eLat, eLng)];
