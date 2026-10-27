@@ -448,8 +448,9 @@ class _MapScreenState extends State<MapScreen> {
     if (!mounted) return;
     setState(() {});
     _moveIfFollowing();
-    _checkGeofenceAndAutoVisit(point);
-    unawaited(_syncPendingLogs());
+    if (_hasFix) {
+      _checkGeofenceAndAutoVisit(_current);
+    }
   }
 
   Future<void> _watchConnectivity() async {
@@ -502,6 +503,8 @@ class _MapScreenState extends State<MapScreen> {
     });
 
     _moveIfFollowing();
+    _checkGeofenceAndAutoVisit(point);
+    unawaited(_syncPendingLogs());
   }
 
   void _tick() {
