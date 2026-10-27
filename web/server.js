@@ -55,5 +55,5 @@ app.use((err, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`GPS Sales Tracking Dashboard running at http://localhost:${PORT}`);
+  console.log(`RouteIQ Dashboard running at http://localhost:${PORT}`);
 });

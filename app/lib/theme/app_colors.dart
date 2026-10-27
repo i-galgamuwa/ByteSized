@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 /// All app colors live here to ensure consistent visual language across the mobile app.
-/// Styled to match the TrackPoint Manager Dashboard (Tailwind Slate, Dark Gray & Electric Blue).
+/// Styled to match the RouteIQ Manager Dashboard (Tailwind Slate, Dark Gray & Electric Blue).
 class AppColors {
   // Backgrounds matching Dashboard sidebar (#111827) and main ink (#0F172A)
   static const backgroundTop = Color(0xFF111827);    // Gray 900

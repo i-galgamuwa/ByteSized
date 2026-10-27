@@ -5,11 +5,11 @@
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>GPS Sales Tracker records your route while you are on a sales shift.</string>
+	<string>RouteIQ records your route while you are on a sales shift.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>GPS Sales Tracker needs background location so your route, distance, and visits keep recording with the screen off.</string>
+	<string>RouteIQ needs background location so your route, distance, and visits keep recording with the screen off.</string>
 	<key>NSLocationAlwaysUsageDescription</key>
-	<string>GPS Sales Tracker needs background location so tracking continues during a shift.</string>
+	<string>RouteIQ needs background location so tracking continues during a shift.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>
@@ -18,7 +18,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Gps Sales Tracker</string>
+	<string>RouteIQ</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

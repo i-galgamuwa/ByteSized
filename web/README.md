@@ -1,4 +1,4 @@
-# TrackPoint — GPS Sales & Marketing Tracking Dashboard
+# RouteIQ — GPS Sales & Marketing Tracking Dashboard
 
 Management dashboard for the ByteSized GPS tracking system. Managers see field
 representatives' live GPS positions, review visit logs, and track team metrics.

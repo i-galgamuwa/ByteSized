@@ -22,7 +22,7 @@ class GpsTrackerApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'GPS Sales Tracker',
+      title: 'RouteIQ',
       theme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.dark,

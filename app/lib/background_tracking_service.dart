@@ -26,8 +26,8 @@ Future<void> initializeBackgroundTrackingService() async {
   if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return;
   const channel = AndroidNotificationChannel(
     trackingNotificationChannelId,
-    'Sales Tracker',
-    description: 'Persistent notification while sales GPS tracking is active.',
+    'RouteIQ',
+    description: 'Persistent notification while RouteIQ GPS tracking is active.',
     importance: Importance.defaultImportance,
   );
 
@@ -45,7 +45,7 @@ Future<void> initializeBackgroundTrackingService() async {
       autoStartOnBoot: true,
       isForegroundMode: true,
       notificationChannelId: trackingNotificationChannelId,
-      initialNotificationTitle: 'Sales Tracker Active',
+      initialNotificationTitle: 'RouteIQ Active',
       initialNotificationContent: 'Recording GPS locations',
       foregroundServiceNotificationId: trackingNotificationId,
       foregroundServiceTypes: [AndroidForegroundType.location],
@@ -131,14 +131,14 @@ void onBackgroundTrackingStart(ServiceInstance service) async {
     if (service is! AndroidServiceInstance) return;
     await _notificationsPlugin.show(
       id: trackingNotificationId,
-      title: 'Sales Tracker Active',
+      title: 'RouteIQ Active',
       body: body,
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(
           trackingNotificationChannelId,
-          'Sales Tracker',
+          'RouteIQ',
           channelDescription:
-              'Persistent notification while sales GPS tracking is active.',
+              'Persistent notification while RouteIQ GPS tracking is active.',
           icon: 'ic_bg_service_small',
           ongoing: true,
           importance: Importance.defaultImportance,

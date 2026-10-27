@@ -168,27 +168,14 @@ class _LoginScreenState extends State<LoginScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: const BoxDecoration(
-                            color: AppColors.accent,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        const Text(
-                          'TrackPoint',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            letterSpacing: 0.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
+                    const Text(
+                      'RouteIQ',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        letterSpacing: 0.5,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     IconButton(
                       icon: const Icon(Icons.settings_ethernet, color: AppColors.gold),
