@@ -19,8 +19,8 @@ import com.bytesized.tracker.user.User;
 import com.bytesized.tracker.user.UserRepository;
 
 /**
- * Creates demo accounts and Colombo-area clients on an empty database. Disable with app.seed-demo-data=false.
- * Demo passwords are listed in README.md; change them before any real use.
+ * Creates demo accounts, Colombo-area clients, planned assignments, and route replays.
+ * Disable with app.seed-demo-data=false.
  */
 @Component
 @ConditionalOnProperty(name = "app.seed-demo-data", havingValue = "true")
@@ -50,25 +50,25 @@ public class DemoDataSeeder implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        if (users.count() > 0) {
-            return;
-        }
-        user("admin", "System Admin", "admin123", Role.ADMIN);
-        user("manager", "Nimali Perera", "manager123", Role.MANAGER);
-        user("rep1", "Kasun Silva", "rep123", Role.REP);
-        user("rep2", "Tharindu Fernando", "rep123", Role.REP);
-        user("rep3", "Dilini Jayawardena", "rep123", Role.REP);
+        if (users.count() == 0) {
+            user("admin", "System Admin", "admin123", Role.ADMIN);
+            user("manager", "Nimali Perera", "manager123", Role.MANAGER);
+            user("rep1", "Kasun Silva", "rep123", Role.REP);
+            user("rep2", "Tharindu Fernando", "rep123", Role.REP);
+            user("rep3", "Dilini Jayawardena", "rep123", Role.REP);
 
-        clients.save(new Client("Lanka Hardware - Fort", "Colombo Fort, Colombo 01", 6.9335, 79.8500, 100));
-        clients.save(new Client("City Pharmacy - Kollupitiya", "Galle Road, Colombo 03", 6.9110, 79.8505, 80));
-        clients.save(new Client("Ceylon Traders - Bambalapitiya", "Galle Road, Colombo 04", 6.8935, 79.8555, 100));
-        clients.save(new Client("Green Mart - Rajagiriya", "Kotte Road, Rajagiriya", 6.9090, 79.8945, 120));
-        clients.save(new Client("Sunrise Distributors - Nugegoda", "High Level Road, Nugegoda", 6.8650, 79.8995, 150));
-        clients.save(new Client("Island Motors - Dehiwala", "Galle Road, Dehiwala", 6.8510, 79.8650, 100));
-        log.info("Seeded demo users and clients");
-        if (activityDays > 0) {
-            activity.generate(activityDays, zone);
+            clients.save(new Client("Lanka Hardware - Fort", "Colombo Fort, Colombo 01", 6.9335, 79.8500, 100));
+            clients.save(new Client("City Pharmacy - Kollupitiya", "Galle Road, Colombo 03", 6.9110, 79.8505, 80));
+            clients.save(new Client("Ceylon Traders - Bambalapitiya", "Galle Road, Colombo 04", 6.8935, 79.8555, 100));
+            clients.save(new Client("Green Mart - Rajagiriya", "Kotte Road, Rajagiriya", 6.9090, 79.8945, 120));
+            clients.save(new Client("Sunrise Distributors - Nugegoda", "High Level Road, Nugegoda", 6.8650, 79.8995, 150));
+            clients.save(new Client("Island Motors - Dehiwala", "Galle Road, Dehiwala", 6.8510, 79.8650, 100));
+            log.info("Seeded demo users and clients");
+            if (activityDays > 0) {
+                activity.generate(activityDays, zone);
+            }
         }
+        activity.ensureDemoPlansAndReplays(zone);
     }
 
     private void user(String username, String name, String password, Role role) {
