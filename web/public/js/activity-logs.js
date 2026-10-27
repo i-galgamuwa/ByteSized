@@ -89,6 +89,12 @@ document.addEventListener('DOMContentLoaded', () => {
   loadReps();
   loadLogs();
   document.getElementById('apply-filters').addEventListener('click', () => loadLogs());
+  document.getElementById('reset-filters')?.addEventListener('click', () => {
+    document.getElementById('filter-date').value = '';
+    document.getElementById('filter-rep').value = '';
+    document.getElementById('filter-verified').checked = false;
+    loadLogs();
+  });
   document.getElementById('load-more').addEventListener('click', () => {
     currentLimit += PAGE_SIZE;
     loadLogs({ append: true });

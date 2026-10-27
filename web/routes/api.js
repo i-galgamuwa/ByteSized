@@ -28,13 +28,15 @@ router.get('/locations/live', async (req, res) => {
   }
 });
 
-// GET /api/logs?repId=&date=YYYY-MM-DD&limit=
+// GET /api/logs?repId=&date=YYYY-MM-DD&from=&to=&limit=
 router.get('/logs', async (req, res) => {
   try {
-    const { repId, date, limit } = req.query;
+    const { repId, date, from, to, limit } = req.query;
     const logs = await trackingService.getActivityLogs(req.session.jwt, {
       repId: repId || undefined,
       date: date || undefined,
+      from: from || undefined,
+      to: to || undefined,
       limit: Number(limit) || 50
     });
     res.json({ success: true, count: logs.length, data: logs });

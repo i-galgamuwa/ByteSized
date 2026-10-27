@@ -27,9 +27,14 @@
           <input type="checkbox" id="filter-verified" class="rounded border-slate-300 text-accent focus:ring-accent">
           Verified only
         </label>
-        <button id="apply-filters" class="ml-auto text-sm font-medium text-white bg-accent hover:bg-blue-700 px-4 py-1.5 rounded-md transition-colors">
-          Apply filters
-        </button>
+        <div class="ml-auto flex items-center gap-2">
+          <button id="reset-filters" type="button" class="text-sm font-medium text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-md transition-colors">
+            Clear filters
+          </button>
+          <button id="apply-filters" class="text-sm font-medium text-white bg-accent hover:bg-blue-700 px-4 py-1.5 rounded-md transition-colors">
+            Apply filters
+          </button>
+        </div>
       </section>
 
       <section class="bg-white border border-slate-200 rounded-lg">

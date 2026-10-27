@@ -1,5 +1,6 @@
 package com.bytesized.tracker.visit;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
@@ -65,7 +66,7 @@ public class VisitController {
         return search(CurrentUser.id(jwt), null, day, day);
     }
 
-    /** Manager search. from/to are inclusive dates in the company timezone (default today). */
+    /** Manager search. from/to are inclusive dates in the company timezone. If omitted, all matching records are returned newest-first. */
     @GetMapping
     @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
     public List<VisitDto> list(
@@ -73,12 +74,14 @@ public class VisitController {
             @RequestParam(required = false) VisitStatus status,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        LocalDate today = LocalDate.now(zone);
-        return search(repId, status, from != null ? from : today, to != null ? to : today);
+        Instant fromInstant = from != null ? from.atStartOfDay(zone).toInstant() : null;
+        Instant toInstant = to != null ? to.plusDays(1).atStartOfDay(zone).toInstant() : null;
+        return visits.search(repId, status, fromInstant, toInstant).stream().map(VisitDto::of).toList();
     }
 
     private List<VisitDto> search(Long repId, VisitStatus status, LocalDate from, LocalDate to) {
-        return visits.search(repId, status, from.atStartOfDay(zone).toInstant(),
-                to.plusDays(1).atStartOfDay(zone).toInstant()).stream().map(VisitDto::of).toList();
+        Instant fromInstant = from != null ? from.atStartOfDay(zone).toInstant() : null;
+        Instant toInstant = to != null ? to.plusDays(1).atStartOfDay(zone).toInstant() : null;
+        return visits.search(repId, status, fromInstant, toInstant).stream().map(VisitDto::of).toList();
     }
 }

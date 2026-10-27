@@ -92,18 +92,25 @@ async function getLiveLocations(token) {
   return positions.map(mapPosition).filter(hasFix);
 }
 
-async function getActivityLogs(token, { repId, date, limit = 50 } = {}) {
-  const range = date ? { from: date, to: date } : recentRange(7);
-  const params = new URLSearchParams({ from: range.from, to: range.to });
+async function getActivityLogs(token, { repId, date, from, to, limit = 50 } = {}) {
+  const params = new URLSearchParams();
+  if (date) {
+    params.set('from', date);
+    params.set('to', date);
+  } else {
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+  }
   if (repId) params.set('repId', repId);
 
+  const qs = params.toString() ? '?' + params.toString() : '';
   const [visits, addresses] = await Promise.all([
-    backend.get(`/visits?${params.toString()}`, token),
+    backend.get('/visits' + qs, token),
     clientAddresses(token)
   ]);
 
   // The backend returns the range newest-first and does not paginate, so the
-  // dashboard's growing `limit` is applied here.
+  // dashboard's growing limit is applied here.
   return (visits || []).slice(0, limit).map((v) => mapVisit(v, addresses));
 }
 
