@@ -87,6 +87,11 @@ function recentRange(days) {
 
 // --- public API ------------------------------------------------------------
 
+async function getRepRoute(token, repId, date) {
+  const qs = date ? `?date=${encodeURIComponent(date)}` : '';
+  return backend.get(`/tracking/reps/${repId}/route${qs}`, token);
+}
+
 async function getLiveLocations(token) {
   const positions = (await backend.get('/tracking/live', token)) || [];
   return positions.map(mapPosition);
@@ -261,6 +266,7 @@ module.exports = {
   updateAssignment,
   cancelAssignment,
   getRepReport,
+  getRepRoute,
   getClientCoverage,
   windowParams,
   // exported for the SSE relay, which maps pushed events with the same rules

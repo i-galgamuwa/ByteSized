@@ -45,6 +45,17 @@ router.get('/logs', async (req, res) => {
   }
 });
 
+// GET /api/reps/:repId/route?date=YYYY-MM-DD — path taken by rep for polyline replay
+router.get('/reps/:repId/route', async (req, res) => {
+  try {
+    const { date } = req.query;
+    const route = await trackingService.getRepRoute(req.session.jwt, req.params.repId, date);
+    res.json({ success: true, data: route });
+  } catch (err) {
+    fail(res, err, 'Failed to fetch representative route.');
+  }
+});
+
 // GET /api/reps — team roster, used to populate the rep filter dropdown
 router.get('/reps', async (req, res) => {
   try {

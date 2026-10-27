@@ -7,12 +7,89 @@
   <%- include('partials/sidebar', { active }) %>
 
   <div class="ml-64 min-h-screen flex flex-col">
-    <%- include('partials/topbar', { title: 'Live Map', subtitle: 'Real-time field representative locations' }) %>
+    <%- include('partials/topbar', { title: 'Live Map', subtitle: 'Real-time field representative locations & route playback' }) %>
 
     <main class="flex-1 p-8 space-y-6">
       <section class="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        <div class="lg:col-span-3 bg-white border border-slate-200 rounded-lg overflow-hidden">
-          <div id="live-map" class="w-full" style="height: 60vh;"></div>
+        <div class="lg:col-span-3 bg-white border border-slate-200 rounded-lg overflow-hidden flex flex-col">
+          <!-- Mode Tabs & Route Meta Header -->
+          <div class="px-5 py-2.5 border-b border-slate-200 flex items-center justify-between bg-white z-10">
+            <div class="flex items-center gap-2">
+              <button id="mode-live-btn" type="button" class="px-3.5 py-1.5 text-xs font-semibold rounded-md bg-accent text-white transition-all shadow-sm">
+                ● Live Tracking
+              </button>
+              <button id="mode-replay-btn" type="button" class="px-3.5 py-1.5 text-xs font-semibold rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200 transition-all">
+                ⏮ Route Replay
+              </button>
+            </div>
+            <div id="replay-header-info" class="hidden text-xs text-slate-600 font-medium items-center gap-3">
+              <span id="replay-meta-dist" class="px-2 py-0.5 bg-blue-50 text-blue-700 font-semibold rounded border border-blue-200">0.0 km</span>
+              <span id="replay-meta-points" class="px-2 py-0.5 bg-slate-100 text-slate-700 rounded">0 GPS fixes</span>
+              <span id="replay-meta-visits" class="px-2 py-0.5 bg-emerald-50 text-emerald-700 font-semibold rounded border border-emerald-200">0 visits</span>
+            </div>
+          </div>
+
+          <!-- Leaflet Map Container -->
+          <div id="live-map" class="w-full relative" style="height: 52vh;"></div>
+
+          <!-- Replay Controls Bar (displayed when in Route Replay mode) -->
+          <div id="replay-controls-panel" class="hidden bg-slate-900 text-white p-4 border-t border-slate-800">
+            <div class="flex flex-wrap items-center justify-between gap-4 mb-3">
+              <!-- Rep and Date pickers -->
+              <div class="flex items-center gap-3 flex-wrap">
+                <div class="flex items-center gap-2">
+                  <label class="text-xs text-slate-400 font-medium" for="replay-rep-select">Agent:</label>
+                  <select id="replay-rep-select" class="bg-slate-800 border border-slate-700 text-white text-xs rounded px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-accent">
+                    <option value="">Select agent…</option>
+                  </select>
+                </div>
+                <div class="flex items-center gap-2">
+                  <label class="text-xs text-slate-400 font-medium" for="replay-date-picker">Date:</label>
+                  <input type="date" id="replay-date-picker" class="bg-slate-800 border border-slate-700 text-white text-xs rounded px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-accent">
+                </div>
+                <button id="replay-load-btn" type="button" class="bg-accent hover:bg-blue-600 text-white text-xs font-semibold px-3.5 py-1.5 rounded transition-colors shadow">
+                  Load Route
+                </button>
+              </div>
+
+              <!-- Speed and Exit controls -->
+              <div class="flex items-center gap-3">
+                <div class="flex items-center gap-1 bg-slate-800 p-1 rounded border border-slate-700">
+                  <span class="text-xs text-slate-400 px-1 font-medium">Speed:</span>
+                  <button type="button" class="replay-speed-btn px-2 py-0.5 text-xs font-bold rounded bg-accent text-white" data-speed="1">1x</button>
+                  <button type="button" class="replay-speed-btn px-2 py-0.5 text-xs font-bold rounded text-slate-300 hover:bg-slate-700" data-speed="2">2x</button>
+                  <button type="button" class="replay-speed-btn px-2 py-0.5 text-xs font-bold rounded text-slate-300 hover:bg-slate-700" data-speed="5">5x</button>
+                  <button type="button" class="replay-speed-btn px-2 py-0.5 text-xs font-bold rounded text-slate-300 hover:bg-slate-700" data-speed="10">10x</button>
+                </div>
+                <button id="replay-exit-btn" type="button" class="text-xs text-slate-400 hover:text-white px-2 py-1 rounded hover:bg-slate-800 transition-colors">
+                  ✕ Close Replay
+                </button>
+              </div>
+            </div>
+
+            <!-- Scrubber & Playback bar -->
+            <div class="flex items-center gap-4 bg-slate-800/80 p-3 rounded-lg border border-slate-700/60">
+              <button id="replay-play-btn" type="button" class="w-9 h-9 rounded-full bg-emerald-500 hover:bg-emerald-600 text-slate-900 font-black flex items-center justify-center transition-transform active:scale-95 shadow-md">
+                <span id="replay-play-icon" class="text-sm">▶</span>
+              </button>
+              <button id="replay-step-back-btn" type="button" title="Step Back" class="text-slate-400 hover:text-white text-xs p-1.5 rounded hover:bg-slate-700">
+                ⏮
+              </button>
+              <button id="replay-step-fwd-btn" type="button" title="Step Forward" class="text-slate-400 hover:text-white text-xs p-1.5 rounded hover:bg-slate-700">
+                ⏭
+              </button>
+
+              <div class="flex-1 flex flex-col gap-1">
+                <div class="flex justify-between text-[11px] font-mono text-slate-400">
+                  <span id="replay-current-time">--:--:--</span>
+                  <span id="replay-status-indicator" class="text-accent font-semibold truncate px-2">Select an agent and click Load Route</span>
+                  <span id="replay-end-time">--:--:--</span>
+                </div>
+                <input type="range" id="replay-slider" min="0" max="100" value="0" step="1"
+                  class="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-emerald-400 focus:outline-none">
+              </div>
+            </div>
+          </div>
         </div>
 
         <aside class="bg-white border border-slate-200 rounded-lg flex flex-col overflow-hidden" style="max-height: 60vh;">

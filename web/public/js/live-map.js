@@ -1,23 +1,9 @@
-// Live Map page: renders field-rep positions on Leaflet and the latest visit-log
-// table underneath it.
-//
-// Positions arrive over an EventSource connected to /api/stream, which Express
-// relays from the backend — so markers move as pings land rather than on a timer.
-// The periodic refresh below is only a safety net for a dropped stream.
+// Live Map page: renders field-rep positions on Leaflet, live tracking stream,
+// and full route replay with scrubber, play/pause and speed controls.
+
 const DEFAULT_CENTER = [6.9271, 79.8612]; // Colombo, Sri Lanka
 const FALLBACK_REFRESH_MS = 60000;
 
-// Tile provider.
-//
-// OpenStreetMap's volunteer servers block apps they judge to be over-using them, and
-// the block arrives as a normal HTTP 200 carrying an "Access blocked" image — so
-// Leaflet sees a valid tile, no error event fires, and no fallback can detect it.
-// A dashboard that reloads often trips this easily. Esri's World Street Map needs no
-// API key and imposes no such limit, so it is the default.
-//
-// Set TILES to TILE_PROVIDERS.osm for OpenStreetMap rendering. Note the URL there has
-// no {s} subdomain: that sharding is deprecated, and using it is what OSM treats as
-// "not following the tile usage policy".
 const TILE_PROVIDERS = {
   esri: {
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
@@ -34,9 +20,23 @@ const TILES = TILE_PROVIDERS.esri;
 
 let map;
 const markers = {};
-// Last known payload per rep, so the side panel can show status and fix age
-// without re-querying. Keyed by repId, same as markers.
 const reps = {};
+
+// --- Route Replay State ------------------------------------------------------
+let replayActive = false;
+let replayData = null; // { repId, date, distanceKm, points, visits }
+let replayIndex = 0;
+let replayPlaying = false;
+let replaySpeed = 1;
+let replayTimer = null;
+let replayLayers = {
+  line: null,
+  glow: null,
+  startMarker: null,
+  endMarker: null,
+  animatedMarker: null,
+  visitMarkers: []
+};
 
 function initMap() {
   map = L.map('live-map').setView(DEFAULT_CENTER, 12);
@@ -71,7 +71,8 @@ function upsertMarker(loc) {
   if (markers[loc.repId]) {
     markers[loc.repId].setLatLng([loc.lat, loc.lng]).setIcon(icon);
   } else {
-    markers[loc.repId] = L.marker([loc.lat, loc.lng], { icon }).addTo(map);
+    markers[loc.repId] = L.marker([loc.lat, loc.lng], { icon });
+    if (!replayActive) markers[loc.repId].addTo(map);
   }
 
   const where = loc.onVisit && loc.clientName ? ` at ${loc.clientName}` : '';
@@ -84,7 +85,6 @@ function upsertMarker(loc) {
   `);
 }
 
-// A rep who ended a shift should disappear rather than linger at their last position.
 function removeMarker(repId) {
   if (markers[repId]) {
     map.removeLayer(markers[repId]);
@@ -94,13 +94,9 @@ function removeMarker(repId) {
   renderRepList();
 }
 
-/**
- * Centres the map on a rep and opens their popup.
- *
- * The popup must wait for the movement to finish: opening it mid-flight makes Leaflet
- * pan to fit the popup, which cancels the fly animation and leaves the map where it was.
- */
 function focusRep(repId) {
+  if (replayActive) switchMode('live');
+
   const marker = markers[repId];
   if (!marker) return;
 
@@ -113,15 +109,11 @@ function focusRep(repId) {
 
   map.once('moveend', open);
   map.flyTo(marker.getLatLng(), Math.max(map.getZoom(), 15), { duration: 0.6 });
-  // If the map was already centred there, moveend may never fire.
   setTimeout(open, 900);
 
   renderRepList(repId);
 }
 
-// Minutes since a fix, used to show when a marker is older than it looks. The backend
-// reports ON_VISIT ahead of STALE, so a rep parked in a visit stays "active" however
-// long their phone has been silent — this is the only place that silence is visible.
 function minutesSince(iso) {
   if (!iso) return null;
   return Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
@@ -178,8 +170,6 @@ async function loadLiveLocations() {
     const json = await res.json();
     if (!json.success) return;
 
-    // The snapshot is authoritative: anyone no longer in it has gone off shift,
-    // so drop their marker rather than leaving it frozen on the map.
     const present = new Set(json.data.map((d) => String(d.repId)));
     Object.keys(markers).forEach((id) => {
       if (!present.has(String(id))) removeMarker(Number(id));
@@ -204,6 +194,11 @@ function verifiedBadge(log) {
 function formatTime(iso) {
   if (!iso) return '—';
   return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function formatTimeOnly(iso) {
+  if (!iso) return '--:--:--';
+  return new Date(iso).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
 function formatDuration(mins) {
@@ -235,7 +230,6 @@ async function loadLatestLogs() {
         <td class="px-6 py-3">${verifiedBadge(log)}</td>
       </tr>
     `).join('');
-    // Only reps currently on the map can be located; the rest stay plain text.
     tbody.querySelectorAll('button[data-locate-rep]').forEach((btn) => {
       const id = Number(btn.dataset.locateRep);
       if (markers[id]) {
@@ -260,8 +254,6 @@ async function refreshAll() {
   touchLastSynced();
 }
 
-// EventSource reconnects on its own after a transient drop; the error handler only
-// needs to surface the state, not re-open the connection.
 function connectStream() {
   const source = new EventSource('/api/stream');
 
@@ -276,7 +268,6 @@ function connectStream() {
     touchLastSynced();
   });
 
-  // A visit starting or ending changes the log table, so pull the fresh rows.
   source.addEventListener('visit', () => {
     loadLatestLogs();
     touchLastSynced();
@@ -291,13 +282,292 @@ function connectStream() {
   return source;
 }
 
+// --- Route Replay Implementation ---------------------------------------------
+
+function clearReplayLayers() {
+  if (replayLayers.glow) { map.removeLayer(replayLayers.glow); replayLayers.glow = null; }
+  if (replayLayers.line) { map.removeLayer(replayLayers.line); replayLayers.line = null; }
+  if (replayLayers.startMarker) { map.removeLayer(replayLayers.startMarker); replayLayers.startMarker = null; }
+  if (replayLayers.endMarker) { map.removeLayer(replayLayers.endMarker); replayLayers.endMarker = null; }
+  if (replayLayers.animatedMarker) { map.removeLayer(replayLayers.animatedMarker); replayLayers.animatedMarker = null; }
+  replayLayers.visitMarkers.forEach(m => map.removeLayer(m));
+  replayLayers.visitMarkers = [];
+}
+
+async function loadRepsForReplay() {
+  const select = document.getElementById('replay-rep-select');
+  if (!select || select.children.length > 1) return;
+  try {
+    const res = await fetch('/api/reps');
+    const json = await res.json();
+    if (json.success && json.data) {
+      json.data.forEach(rep => {
+        const opt = document.createElement('option');
+        opt.value = rep.id;
+        opt.textContent = `${rep.name} (${rep.username})`;
+        select.appendChild(opt);
+      });
+    }
+  } catch (e) {
+    console.error('Failed to load reps for replay', e);
+  }
+}
+
+function switchMode(mode) {
+  const liveBtn = document.getElementById('mode-live-btn');
+  const replayBtn = document.getElementById('mode-replay-btn');
+  const replayPanel = document.getElementById('replay-controls-panel');
+  const replayHeader = document.getElementById('replay-header-info');
+
+  if (mode === 'replay') {
+    replayActive = true;
+    liveBtn.className = 'px-3.5 py-1.5 text-xs font-semibold rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200 transition-all';
+    replayBtn.className = 'px-3.5 py-1.5 text-xs font-semibold rounded-md bg-accent text-white transition-all shadow-sm';
+    replayPanel.classList.remove('hidden');
+    replayHeader.classList.remove('hidden');
+    replayHeader.classList.add('flex');
+
+    // Hide live tracking markers from map
+    Object.values(markers).forEach(m => map.removeLayer(m));
+
+    loadRepsForReplay();
+    const dateInput = document.getElementById('replay-date-picker');
+    if (!dateInput.value) {
+      dateInput.value = new Date().toISOString().slice(0, 10);
+    }
+  } else {
+    replayActive = false;
+    pauseReplay();
+    clearReplayLayers();
+    replayData = null;
+
+    liveBtn.className = 'px-3.5 py-1.5 text-xs font-semibold rounded-md bg-accent text-white transition-all shadow-sm';
+    replayBtn.className = 'px-3.5 py-1.5 text-xs font-semibold rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200 transition-all';
+    replayPanel.classList.add('hidden');
+    replayHeader.classList.add('hidden');
+    replayHeader.classList.remove('flex');
+
+    // Restore live tracking markers
+    Object.values(markers).forEach(m => m.addTo(map));
+  }
+}
+
+async function loadReplayRoute() {
+  const repSelect = document.getElementById('replay-rep-select');
+  const dateInput = document.getElementById('replay-date-picker');
+  const repId = repSelect.value;
+  const date = dateInput.value;
+
+  if (!repId) {
+    alert('Please select a representative first.');
+    return;
+  }
+
+  pauseReplay();
+  clearReplayLayers();
+
+  const statusEl = document.getElementById('replay-status-indicator');
+  statusEl.textContent = 'Fetching route data…';
+
+  try {
+    const res = await fetch(`/api/reps/${repId}/route?date=${date}`);
+    const json = await res.json();
+    if (!json.success || !json.data || !json.data.points || !json.data.points.length) {
+      statusEl.textContent = 'No route or GPS fixes found for this agent on this date.';
+      document.getElementById('replay-meta-dist').textContent = '0.0 km';
+      document.getElementById('replay-meta-points').textContent = '0 GPS fixes';
+      document.getElementById('replay-meta-visits').textContent = '0 visits';
+      document.getElementById('replay-current-time').textContent = '--:--:--';
+      document.getElementById('replay-end-time').textContent = '--:--:--';
+      return;
+    }
+
+    replayData = json.data;
+    const points = replayData.points;
+    const visits = replayData.visits || [];
+
+    document.getElementById('replay-meta-dist').textContent = `${replayData.distanceKm} km`;
+    document.getElementById('replay-meta-points').textContent = `${points.length} GPS fixes`;
+    document.getElementById('replay-meta-visits').textContent = `${visits.length} visits`;
+
+    document.getElementById('replay-current-time').textContent = formatTimeOnly(points[0].recordedAt);
+    document.getElementById('replay-end-time').textContent = formatTimeOnly(points[points.length - 1].recordedAt);
+
+    const slider = document.getElementById('replay-slider');
+    slider.max = points.length - 1;
+    slider.value = 0;
+
+    const latlngs = points.map(p => [p.lat, p.lng]);
+    replayLayers.glow = L.polyline(latlngs, { color: '#818CF8', weight: 8, opacity: 0.35 }).addTo(map);
+    replayLayers.line = L.polyline(latlngs, { color: '#4F46E5', weight: 4, opacity: 0.95 }).addTo(map);
+
+    const startIcon = L.divIcon({
+      html: '<span class="flex items-center justify-center w-6 h-6 rounded-full bg-emerald-600 text-white text-[10px] font-bold shadow-md ring-2 ring-white">A</span>',
+      className: '',
+      iconSize: [24, 24]
+    });
+    const endIcon = L.divIcon({
+      html: '<span class="flex items-center justify-center w-6 h-6 rounded-full bg-rose-600 text-white text-[10px] font-bold shadow-md ring-2 ring-white">B</span>',
+      className: '',
+      iconSize: [24, 24]
+    });
+    replayLayers.startMarker = L.marker(latlngs[0], { icon: startIcon }).addTo(map)
+      .bindPopup(`<b>Start Location</b><br>${formatTimeOnly(points[0].recordedAt)}`);
+    replayLayers.endMarker = L.marker(latlngs[latlngs.length - 1], { icon: endIcon }).addTo(map)
+      .bindPopup(`<b>Latest Location</b><br>${formatTimeOnly(points[points.length - 1].recordedAt)}`);
+
+    visits.forEach(v => {
+      if (typeof v.startLat === 'number' && typeof v.startLng === 'number') {
+        const vIcon = L.divIcon({
+          html: `<span class="flex items-center justify-center w-6 h-6 rounded-full ${v.status === 'VERIFIED' ? 'bg-teal-500' : 'bg-amber-500'} text-white text-xs shadow-md ring-2 ring-white">🏬</span>`,
+          className: '',
+          iconSize: [24, 24]
+        });
+        const vMarker = L.marker([v.startLat, v.startLng], { icon: vIcon }).addTo(map);
+        vMarker.bindPopup(`
+          <div class="text-xs">
+            <p class="font-bold text-ink">${v.clientName}</p>
+            <p class="text-slate-500">${v.status === 'VERIFIED' ? '✅ Verified Visit' : '⚠️ Unverified'}</p>
+            <p class="font-mono text-slate-400 mt-0.5">Check-in: ${formatTimeOnly(v.startedAt)}</p>
+            ${v.durationMin ? `<p class="text-slate-500">Duration: ${v.durationMin} min</p>` : ''}
+            ${v.notes ? `<p class="text-slate-600 italic mt-1">"${v.notes}"</p>` : ''}
+          </div>
+        `);
+        replayLayers.visitMarkers.push(vMarker);
+      }
+    });
+
+    const animIcon = L.divIcon({
+      html: `
+        <div class="relative flex items-center justify-center">
+          <span class="animate-ping absolute inline-flex h-8 w-8 rounded-full bg-amber-400 opacity-75"></span>
+          <span class="relative inline-flex items-center justify-center rounded-full h-8 w-8 bg-amber-500 text-white shadow-lg ring-2 ring-white font-bold text-xs">
+            🚗
+          </span>
+        </div>`,
+      className: '',
+      iconSize: [32, 32]
+    });
+    replayLayers.animatedMarker = L.marker(latlngs[0], { icon: animIcon, zIndexOffset: 1000 }).addTo(map);
+
+    map.fitBounds(replayLayers.line.getBounds(), { padding: [50, 50] });
+
+    setReplayIndex(0);
+    statusEl.textContent = 'Route loaded. Click ▶ Play or drag the slider.';
+  } catch (err) {
+    statusEl.textContent = 'Failed to load route.';
+  }
+}
+
+function setReplayIndex(idx) {
+  if (!replayData || !replayData.points || !replayData.points.length) return;
+  const points = replayData.points;
+  const visits = replayData.visits || [];
+  replayIndex = Math.max(0, Math.min(idx, points.length - 1));
+
+  const pt = points[replayIndex];
+  if (replayLayers.animatedMarker) {
+    replayLayers.animatedMarker.setLatLng([pt.lat, pt.lng]);
+  }
+
+  document.getElementById('replay-slider').value = replayIndex;
+  document.getElementById('replay-current-time').textContent = formatTimeOnly(pt.recordedAt);
+
+  const curTime = new Date(pt.recordedAt).getTime();
+  const activeVisit = visits.find(v => {
+    const s = new Date(v.startedAt).getTime();
+    const e = v.endedAt ? new Date(v.endedAt).getTime() : s + (v.durationMin || 5) * 60000;
+    return curTime >= s && curTime <= e;
+  });
+
+  const statusEl = document.getElementById('replay-status-indicator');
+  if (activeVisit) {
+    statusEl.innerHTML = `<span class="text-emerald-400 font-bold">📍 At ${activeVisit.clientName} (${activeVisit.status})</span>`;
+  } else {
+    const speed = pt.speedMps ? `${(pt.speedMps * 3.6).toFixed(0)} km/h` : 'In transit';
+    statusEl.innerHTML = `<span class="text-sky-300">🚗 En Route · Fix ${replayIndex + 1}/${points.length} · ${speed}</span>`;
+  }
+}
+
+function playReplay() {
+  if (!replayData || !replayData.points || !replayData.points.length) return;
+  if (replayPlaying) return;
+  if (replayIndex >= replayData.points.length - 1) {
+    setReplayIndex(0);
+  }
+  replayPlaying = true;
+  document.getElementById('replay-play-icon').textContent = '⏸';
+  runReplayStep();
+}
+
+function pauseReplay() {
+  replayPlaying = false;
+  if (replayTimer) {
+    clearTimeout(replayTimer);
+    replayTimer = null;
+  }
+  document.getElementById('replay-play-icon').textContent = '▶';
+}
+
+function runReplayStep() {
+  if (!replayPlaying) return;
+  if (replayIndex >= replayData.points.length - 1) {
+    pauseReplay();
+    return;
+  }
+
+  setReplayIndex(replayIndex + 1);
+
+  const delay = Math.max(60, Math.round(700 / replaySpeed));
+  replayTimer = setTimeout(runReplayStep, delay);
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   initMap();
   refreshAll();
   connectStream();
   document.getElementById('refresh-btn')?.addEventListener('click', refreshAll);
   setInterval(refreshAll, FALLBACK_REFRESH_MS);
-  // Fix ages are relative, so redraw the panel on a timer even when no event arrives —
-  // otherwise "2 min ago" would still read "2 min ago" an hour later.
   setInterval(() => renderRepList(), 30000);
+
+  // Mode Switchers
+  document.getElementById('mode-live-btn')?.addEventListener('click', () => switchMode('live'));
+  document.getElementById('mode-replay-btn')?.addEventListener('click', () => switchMode('replay'));
+  document.getElementById('replay-exit-btn')?.addEventListener('click', () => switchMode('live'));
+
+  // Route Replay Actions
+  document.getElementById('replay-load-btn')?.addEventListener('click', loadReplayRoute);
+
+  const playBtn = document.getElementById('replay-play-btn');
+  playBtn?.addEventListener('click', () => {
+    if (replayPlaying) pauseReplay();
+    else playReplay();
+  });
+
+  document.getElementById('replay-step-back-btn')?.addEventListener('click', () => {
+    pauseReplay();
+    setReplayIndex(replayIndex - 1);
+  });
+
+  document.getElementById('replay-step-fwd-btn')?.addEventListener('click', () => {
+    pauseReplay();
+    setReplayIndex(replayIndex + 1);
+  });
+
+  const slider = document.getElementById('replay-slider');
+  slider?.addEventListener('input', () => {
+    pauseReplay();
+    setReplayIndex(Number(slider.value));
+  });
+
+  // Speed Buttons
+  document.querySelectorAll('.replay-speed-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.replay-speed-btn').forEach(b => {
+        b.className = 'replay-speed-btn px-2 py-0.5 text-xs font-bold rounded text-slate-300 hover:bg-slate-700';
+      });
+      btn.className = 'replay-speed-btn px-2 py-0.5 text-xs font-bold rounded bg-accent text-white';
+      replaySpeed = Number(btn.dataset.speed) || 1;
+    });
+  });
 });
