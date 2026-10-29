@@ -96,6 +96,12 @@ public class Assignment {
         this.completedAt = Instant.now();
     }
 
+    public void resetToPending() {
+        this.visit = null;
+        this.status = AssignmentStatus.PENDING;
+        this.completedAt = null;
+    }
+
     public void cancel() {
         this.status = AssignmentStatus.CANCELLED;
     }

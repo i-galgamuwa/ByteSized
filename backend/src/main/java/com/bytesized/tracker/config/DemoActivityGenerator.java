@@ -184,16 +184,11 @@ public class DemoActivityGenerator {
         seedAssignmentIfMissing(rep3, sunrise, tomorrow, LocalTime.of(13, 0), AssignmentPriority.NORMAL,
                 "Regular monthly account audit and relationship meeting", manager);
 
-        // 2. Seed realistic demo route replays for Tharindu Fernando (rep2) and Dilini Jayawardena (rep3) for today
-        ensureRepReplay(rep2, today, zone, 8, 30, HUB_FORT, List.of(
-                new DemoStop(greenMart, "Completed weekly organic produce inventory audit and confirmed shelf placement.", 35,
-                        List.of(HUB_MARADANA, HUB_BORELLA, HUB_RAJAGIRIYA), a2_1),
-                new DemoStop(pharmacy, "Delivered promotional banners and checked stock of pediatric vitamins.", 40,
-                        List.of(HUB_HORTON, HUB_KOLLUPITIYA), null),
-                new DemoStop(ceylon, "Reviewed quarterly bulk discounts with store owner; collected cheque.", 40,
-                        List.of(HUB_BAMBALAPITIYA), null)
-        ), List.of(HUB_KOLLUPITIYA, HUB_FORT));
+        // 2. Tharindu Fernando (rep2) and Kasun Silva (rep1) are live field reps (non-placeholder).
+        // Clean up any previously generated demo route, pings, or demo visits for rep2 for today:
+        cleanSimulatedReplayToday(rep2, today, zone, a2_1);
 
+        // Seed realistic demo route replay ONLY for Dilini Jayawardena (rep3) for today
         ensureRepReplay(rep3, today, zone, 9, 0, HUB_NUGEGODA, List.of(
                 new DemoStop(sunrise, "Verified warehouse stock intake and reviewed batch expiry dates.", 35,
                         List.of(HUB_NUGEGODA), null),
@@ -233,6 +228,46 @@ public class DemoActivityGenerator {
 
         log.info("Ensured demo assignments and route replays for today ({}), tomorrow ({}), and yesterday ({})",
                 today, tomorrow, yesterday);
+    }
+
+    private void cleanSimulatedReplayToday(User rep, LocalDate date, ZoneId zone, Assignment assignment) {
+        Instant dayStart = date.atStartOfDay(zone).toInstant();
+        Instant dayEnd = date.plusDays(1).atStartOfDay(zone).toInstant();
+
+        // 1. Reset today's assignment if it was tied to a demo visit
+        if (assignment != null && assignment.getVisit() != null) {
+            Visit v = assignment.getVisit();
+            if (v.getStartAccuracyM() != null && Math.abs(v.getStartAccuracyM() - 8.0) < 0.001) {
+                assignment.resetToPending();
+                assignments.save(assignment);
+            }
+        }
+
+        // 2. Remove demo visits generated for today (accuracy == 8.0)
+        List<Visit> demoVisits = visits.search(rep.getId(), null, dayStart, dayEnd)
+                .stream()
+                .filter(v -> v.getStartAccuracyM() != null && Math.abs(v.getStartAccuracyM() - 8.0) < 0.001)
+                .toList();
+        if (!demoVisits.isEmpty()) {
+            for (Visit v : demoVisits) {
+                assignments.findExisting(rep.getId(), v.getClient().getId(), date).ifPresent(a -> {
+                    if (v.equals(a.getVisit())) {
+                        a.resetToPending();
+                        assignments.save(a);
+                    }
+                });
+            }
+            visits.deleteAll(demoVisits);
+        }
+
+        // 3. Delete simulated pings for today (accuracy == 8.0)
+        List<LocationPing> demoPings = pings.findByRepIdAndRecordedAtBetweenOrderByRecordedAtAsc(rep.getId(), dayStart, dayEnd)
+                .stream()
+                .filter(p -> p.getAccuracyM() != null && Math.abs(p.getAccuracyM() - 8.0) < 0.001)
+                .toList();
+        if (!demoPings.isEmpty()) {
+            pings.deleteAll(demoPings);
+        }
     }
 
     private void ensureRepReplay(User rep, LocalDate date, ZoneId zone, int startHour, int startMin,
